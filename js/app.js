@@ -22,11 +22,11 @@
   /* ---------- 데이터 소스 ---------- */
   const SOURCES = [];
   CFG.channels.forEach((ch) => {
-    SOURCES.push({ id: `${ch.key}-content`, label: `${ch.name} 콘텐츠`, ...ch.content });
-    SOURCES.push({ id: `${ch.key}-ads`, label: `${ch.name} 광고 문의`, ...ch.ads });
+    SOURCES.push({ id: `${ch.key}-content`, label: `${ch.name} 콘텐츠`, needs: ["업로드", "조회수"], ...ch.content });
+    SOURCES.push({ id: `${ch.key}-ads`, label: `${ch.name} 광고 문의`, needs: ["브랜드"], ...ch.ads });
   });
-  SOURCES.push({ id: "followers", label: "팔로워 총괄표", ...CFG.followers });
-  SOURCES.push({ id: "revenue", label: "월별 매출표", ...CFG.revenue });
+  SOURCES.push({ id: "followers", label: "팔로워 총괄표", needs: ["날짜", "팔로워"], ...CFG.followers });
+  SOURCES.push({ id: "revenue", label: "월별 매출표", needs: ["구분", "전체매출"], ...CFG.revenue });
 
   const uploaded = {};   // 직접 업로드한 CSV (id → rows)
   const loaded = {};     // id → rows
@@ -44,13 +44,13 @@
     const list = [];
     // 1순위: 웹에 게시(CSV) — 시트에 보이는 값 그대로 내려줌 (가장 정확)
     if (PUB_KEY && src.gid)
-      list.push(`https://docs.google.com/spreadsheets/d/e/${PUB_KEY}/pub?gid=${src.gid}&single=true&output=csv&${bust}`);
+      list.push({ url: `https://docs.google.com/spreadsheets/d/e/${PUB_KEY}/pub?gid=${src.gid}&single=true&output=csv&${bust}`, byGid: true });
     // 2순위: 내보내기(CSV) — 다운로드와 같은 형식
-    if (src.gid) list.push(`https://docs.google.com/spreadsheets/d/${CFG.sheetId}/export?format=csv&gid=${src.gid}&${bust}`);
+    if (src.gid) list.push({ url: `https://docs.google.com/spreadsheets/d/${CFG.sheetId}/export?format=csv&gid=${src.gid}&${bust}`, byGid: true });
     // 3순위: gviz — 열마다 숫자/글자 중 많은 쪽만 남기고 나머지 글자를 지우는 경우가 있어 마지막에 시도
     const base = `https://docs.google.com/spreadsheets/d/${CFG.sheetId}/gviz/tq?tqx=out:csv&headers=0`;
-    if (src.gid) list.push(`${base}&gid=${src.gid}&${bust}`);
-    if (src.sheet) list.push(`${base}&sheet=${encodeURIComponent(src.sheet)}&${bust}`);
+    if (src.gid) list.push({ url: `${base}&gid=${src.gid}&${bust}`, byGid: true });
+    if (src.sheet) list.push({ url: `${base}&sheet=${encodeURIComponent(src.sheet)}&${bust}`, byGid: false });
     return list;
   }
 
@@ -60,23 +60,27 @@
     catch (_) { return new TextDecoder("euc-kr").decode(buf); }
   }
 
-  function checkExpected(src, text) {
+  // byGid: gid로 탭을 정확히 지정했으면 채널 이름(A1 셀 등)이 바뀌어도 통과
+  function checkExpected(src, text, byGid) {
     const head = text.slice(0, 600);
     if (/^\s*<(!doctype|html)/i.test(head))
       throw new Error("CSV 대신 로그인 페이지가 왔어요. 시트 공유를 '링크가 있는 모든 사용자: 뷰어'로 바꿔 주세요.");
-    if (src.expect && !src.expect.some((k) => head.includes(k)))
-      throw new Error(`데이터 일부가 빠진 채로 왔어요. config.js에 '웹에 게시' 주소(publishedKey)를 넣어 주세요. gid가 맞는지도 확인해 주세요. (찾는 글자: ${src.expect.join(" 또는 ")})`);
+    const top = text.slice(0, 4000);   // 머리글이 몇 줄 아래에 있어도 찾도록
+    if (src.needs && !src.needs.every((k) => top.includes(k)))
+      throw new Error(`표의 머리글(${src.needs.join(" · ")})을 찾지 못했어요. 이 탭이 맞는지, 머리글 이름이 바뀌지 않았는지 확인해 주세요.`);
+    if (!byGid && src.expect && !src.expect.some((k) => head.includes(k)))
+      throw new Error(`다른 탭을 읽은 것 같아요. config.js에 이 탭의 gid를 넣어 주세요. (찾는 글자: ${src.expect.join(" 또는 ")})`);
   }
 
   async function fetchSource(src) {
     if (uploaded[src.id]) return uploaded[src.id];
     const tried = [];
-    for (const url of urlsFor(src)) {
+    for (const { url, byGid } of urlsFor(src)) {
       try {
         const res = await fetch(url, { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const text = decode(await res.arrayBuffer());
-        checkExpected(src, text);
+        checkExpected(src, text, byGid);
         console.info(`[dashboard] ${src.label} ← ${url}`);
         return P.parseCSV(text);
       } catch (e) {
@@ -192,7 +196,7 @@
       const f = e.target.files[0]; if (!f) return;
       const src = SOURCES.find((x) => x.id === e.target.dataset.id);
       const text = decode(await f.arrayBuffer());
-      try { checkExpected(src, text); } catch (err) { alert(err.message); return; }
+      try { checkExpected(src, text, true); } catch (err) { alert(err.message); return; }
       uploaded[src.id] = P.parseCSV(text);
       loadAll();
     }));
@@ -330,6 +334,7 @@
       host.appendChild(el);
       renderAds(el, ch.ads);
       if (solo) renderFollowCard(el, cfg); else $(".follow-card", el).remove();
+      if (solo && ch.content) renderEfficiency(el, cfg, ch.content); else $(".eff-wrap", el).remove();
       if (!ch.content) { $(".ch-kpis", el).innerHTML = `<p class="hint">콘텐츠 데이터를 불러오지 못했어요.</p>`; [".top-card"].forEach((s) => ($(s, el).hidden = true)); return; }
 
       const all = ch.content.posts;
@@ -436,6 +441,224 @@
         plugins: { tooltip: { callbacks: { label: (c) => ` 팔로워 ${fmt(c.parsed.y)}명` } } },
       },
     });
+  }
+
+/* =========================================================
+   고효율 · 저효율 콘텐츠 + 다음 콘텐츠 기획 참고
+   - 분모: 도달(없으면 조회수)
+   - 링크 전환 = 링크 클릭 ÷ 도달, 팔로우 전환 = 팔로워 증가 ÷ 도달,
+     반응률 = (좋아요+저장+공유+댓글) ÷ 도달
+   - 종합 = 지표별 '평균 대비 배수'(최대 3배)를 링크 50 · 팔로우 30 · 반응 20 비율로 합산
+     (시트에 없는 지표는 빼고 남은 비율로 다시 나눔)
+   - 올린 지 7일이 안 된 게시물은 수치가 아직 쌓이는 중이라 제외
+   ========================================================= */
+  const FRESH_DAYS = 7;
+  const EFF_W = { link: 0.5, follow: 0.3, engage: 0.2 }, EFF_CAP = 3;
+  const EFF = {
+    total:  { tab: "종합" },
+    link:   { tab: "링크 전환", col: "링크 클릭", act: "링크를 눌렀어요", name: "링크 클릭" },
+    follow: { tab: "팔로우 전환", col: "팔로워 증가 수", act: "팔로우했어요", name: "팔로우" },
+    engage: { tab: "반응률", act: "반응했어요", name: "반응" },
+  };
+  const effState = {};                       // 채널별로 고른 기준
+  const daysSince = (iso) => Math.floor((Date.now() - new Date(iso + "T00:00:00").getTime()) / 86400000);
+  const effBase = (p) => (p.reach > 0 ? p.reach : p.views);
+  const engageOf = (p) => p.likes + p.saves + p.shares + p.comments;
+  function effNum(p, k) {
+    if (k === "engage") return engageOf(p);
+    const v = k === "link" ? p.link : p.follows;
+    return v == null ? null : v;
+  }
+  // 이 채널 데이터에서 계산 가능한 지표인지 (열이 있고, 값이 2건 이상)
+  function effAvail(content, k) {
+    if (k === "engage") return true;
+    const has = k === "link" ? content.has?.link : content.has?.follows;
+    return !!has && content.posts.filter((p) => effNum(p, k) != null).length >= 2;
+  }
+  // '로/으로': 받침이 있고 ㄹ이 아니면 '으로'
+  const ro = (w) => { const c = w.charCodeAt(w.length - 1); const j = c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 : 0; return j && j !== 8 ? "으로" : "로"; };
+  const iGa = (w) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? "이" : "가"; };
+
+  function renderEfficiency(el, cfg, content) {
+    const wrap = $(".eff-wrap", el);
+    const keys = ["link", "follow", "engage"].filter((k) => effAvail(content, k));
+    let basis = effState[cfg.key] || "total";
+    if (basis !== "total" && !keys.includes(basis)) basis = "total";
+    effState[cfg.key] = basis;
+
+    // 기준 탭 (계산할 수 없는 기준은 비활성)
+    const seg = $(".eff-basis", wrap);
+    seg.innerHTML = Object.keys(EFF).map((k) => {
+      const ok = k === "total" || keys.includes(k);
+      return `<button type="button" role="tab" data-b="${k}" aria-selected="${basis === k}" ${ok ? "" : `disabled title="시트에 '${EFF[k].col}' 열이 있어야 계산돼요"`}>${EFF[k].tab}</button>`;
+    }).join("");
+    seg.querySelectorAll("button:not([disabled])").forEach((b) => (b.onclick = () => { effState[cfg.key] = b.dataset.b; renderEfficiency(el, cfg, content); }));
+    const missing = ["link", "follow"].filter((k) => !keys.includes(k));
+    const miss = $(".eff-missing", wrap);
+    miss.hidden = !missing.length;
+    miss.textContent = missing.length ? `${missing.map((k) => EFF[k].tab).join(" · ")}: 시트에 ${missing.map((k) => `'${EFF[k].col}'`).join(" · ")} 열을 채우면 자동으로 계산돼요.` : "";
+
+    const all = period === "all" ? content.posts : content.posts.filter((p) => p.month === period);
+    const freshN = all.filter((p) => daysSince(p.date) < FRESH_DAYS).length;
+    const isTotal = basis === "total";
+    let eligible = all.filter((p) => daysSince(p.date) >= FRESH_DAYS && effBase(p) > 0);
+    if (!isTotal) eligible = eligible.filter((p) => effNum(p, basis) != null);
+    const denLabel = eligible.some((p) => p.reach > 0) ? "도달" : "조회";
+
+    let list, avg;
+    if (isTotal) {
+      // 지표별 평균(합계 ÷ 합계) → 게시물마다 평균 대비 배수 → 가중 합 (값이 있는 지표끼리 비율 재조정)
+      const avgs = {};
+      keys.forEach((k) => {
+        const l = eligible.filter((p) => effNum(p, k) != null);
+        const d = l.reduce((a, p) => a + effBase(p), 0);
+        avgs[k] = d ? l.reduce((a, p) => a + effNum(p, k), 0) / d : 0;
+      });
+      list = eligible.map((p) => {
+        const idx = {}; let score = 0, wsum = 0;
+        keys.forEach((k) => {
+          const n = effNum(p, k); if (n == null) return;
+          idx[k] = avgs[k] ? (n / effBase(p)) / avgs[k] : 1;
+          score += EFF_W[k] * Math.max(0, Math.min(idx[k], keys.length > 1 ? EFF_CAP : Infinity)); wsum += EFF_W[k];
+        });
+        return { p, idx, rate: wsum ? score / wsum : 0, den: effBase(p) };
+      });
+      avg = 1;
+    } else {
+      list = eligible.map((p) => ({ p, num: effNum(p, basis), den: effBase(p), rate: (effNum(p, basis) / effBase(p)) * 100 }));
+      const sd = list.reduce((a, x) => a + x.den, 0);
+      avg = sd ? (list.reduce((a, x) => a + x.num, 0) / sd) * 100 : 0;
+    }
+    list.sort((a, b) => b.rate - a.rate || b.den - a.den);
+
+    // 표시 단위: 평균이 10명 이상 되는 가장 작은 기준(100 / 1,000 / 1만 명)
+    const unit = [100, 1000, 10000].find((u) => (avg / 100) * u >= 10) || 10000;
+    const unitTxt = unit === 100 ? "100명" : unit === 1000 ? "1,000명" : "1만 명";
+    const people = (r) => fmt((r / 100) * unit);
+    const isEng = basis === "engage";
+    const per = isEng ? "회" : "명";
+    const wTxt = keys.map((k) => `${{ link: "링크", follow: "팔로우", engage: "반응" }[k]} ${Math.round((EFF_W[k] / keys.reduce((a, x) => a + EFF_W[x], 0)) * 100)}`).join(" · ");
+    const pLabel = period === "all" ? `${CFG.year % 100}년 전체` : monthLabel(period);
+    $(".eff-note", wrap).textContent = `${pLabel} · ${isTotal ? wTxt : `${denLabel} ${unitTxt} 기준`}${freshN ? ` · 최근 ${FRESH_DAYS}일 게시물 ${freshN}건 제외` : ""}`;
+
+    const above = list.filter((x) => x.rate >= avg), below = list.filter((x) => x.rate < avg);
+    const top = list.length >= 2 ? above.slice(0, 3) : [];
+    const low = list.length >= 2 ? below.slice(-3).reverse() : [];
+    const barMax = Math.max(avg, list.length ? list[0].rate : 0) || 1;
+    const NAME = { link: "링크 클릭", follow: "팔로우", engage: "반응" };
+
+    const titleOf = (p) => p.url
+      ? `<a class="eff-title" href="${esc(p.url)}" target="_blank" rel="noopener" title="${esc(p.title)}">${esc(p.title)}</a>`
+      : `<span class="eff-title" title="${esc(p.title)}">${esc(p.title)}</span>`;
+    function detail(x, good) {
+      const p = x.p;
+      if (isTotal) {
+        const head = x.rate >= 1 ? `평균보다 <strong>${fmt1(x.rate)}배</strong> 효율이 좋았어요` : `평균의 <strong>${Math.round(x.rate * 100)}%</strong> 수준이에요`;
+        const ks = Object.keys(x.idx);
+        let why;
+        if (good) {
+          const strong = ks.filter((k) => x.idx[k] >= 1.3);
+          const best = ks.slice().sort((a, b) => x.idx[b] - x.idx[a])[0];
+          why = strong.length >= 2
+            ? `✓ <b>${strong.map((k) => NAME[k]).join("·")}</b>${iGa(NAME[strong.at(-1)])} 모두 평균보다 높았어요`
+            : `✓ <b>${NAME[best]}</b>${iGa(NAME[best])} 가장 돋보였어요 (평균의 ${fmt1(x.idx[best])}배)`;
+        } else {
+          let weak = ks.filter((k) => x.idx[k] < 0.3);
+          if (!weak.length) weak = [ks.slice().sort((a, b) => EFF_W[b] * (1 - Math.min(x.idx[b], 1)) - EFF_W[a] * (1 - Math.min(x.idx[a], 1)))[0]];
+          const names = weak.map((k) => NAME[k]);
+          why = `✕ <b>${names.join("·")}</b>${iGa(names.at(-1))}${weak.length > 1 || x.idx[weak[0]] < 0.3 ? " 거의 없었어요" : " 가장 부족했어요"}`;
+        }
+        const raw = [[denLabel, effBase(p)], ["조회", p.views]];
+        if (p.link != null && keys.includes("link")) raw.push(["링크", p.link]);
+        if (p.follows != null && keys.includes("follow")) raw.push(["팔로우", p.follows]);
+        raw.push(["반응", engageOf(p)]);
+        return `<p class="eh-headline">${head}</p><p class="eff-reason">${why}</p>
+          <div class="raw-row" aria-label="실제 성과">${raw.map((r) => `<span><em>${r[0]}</em><b>${fmt(r[1])}</b></span>`).join('<i aria-hidden="true">›</i>')}</div>`;
+      }
+      const ratio = avg ? x.rate / avg : 0;
+      const badge = !avg ? "" : x.rate < 0 ? "감소" : ratio >= 1 ? `평균의 ${fmt1(ratio)}배` : `평균의 ${Math.round(ratio * 100)}%`;
+      let reason;
+      if (basis === "engage") {
+        const parts = [["좋아요", p.likes], ["저장", p.saves], ["공유", p.shares], ["댓글", p.comments]].filter((q) => q[1] > 0).map((q) => `${q[0]} ${fmt(q[1])}`);
+        reason = parts.length ? parts.join(" · ") : "반응이 거의 없었어요";
+      } else {
+        const n = x.num, nm = EFF[basis].name;
+        reason = good ? `${denLabel} ${fmt(x.den)}명 중 <b>${nm} ${signed(n)}</b>`
+          : n <= 0 ? `${denLabel} ${fmt(x.den)}명이 봤지만 <b>${nm}${ro(nm)} 이어지지 않았어요</b> (${signed(n)})`
+          : `${denLabel} ${fmt(x.den)}명 중 <b>${nm} ${signed(n)}</b>에 그쳤어요`;
+      }
+      const head = isEng
+        ? `${denLabel} ${unitTxt}당 <strong>${people(x.rate)}회</strong> 반응했어요`
+        : x.rate < 0
+        ? `${denLabel} ${unitTxt}당 팔로워가 <strong>${people(-x.rate)}명</strong> 줄었어요`
+        : `${denLabel} ${unitTxt} 중 <strong>${people(x.rate)}명</strong>이 ${EFF[basis].act}`;
+      return `<p class="eh-headline">${head}${badge ? ` <span class="eff-badge">${badge}</span>` : ""}</p>
+        <div class="eff-compare" role="img" aria-label="이 게시물 ${people(x.rate)}${per}, 평균 ${people(avg)}${per}">
+          <span>이 게시물</span><span class="cbar"><i class="me" style="width:${Math.max((Math.max(x.rate, 0) / barMax) * 100, 1.5)}%"></i></span><b>${people(x.rate)}${per}</b>
+          <span>평균</span><span class="cbar"><i class="avg" style="width:${(avg / barMax) * 100}%"></i></span><b class="muted">${people(avg)}${per}</b>
+        </div>
+        <p class="eff-reason">${good ? "✓ " : "✕ "}${reason}</p>`;
+    }
+    const hero = (x, good) => `<div class="eh"><div class="eh-top"><span class="eff-rank">1</span>${titleOf(x.p)}${fmtBadge(x.p.format)}<span class="eff-date">${x.p.date.slice(5).replace("-", "/")}</span></div>${detail(x, good)}</div>`;
+    const row = (x, i, good) => `<li><details class="er"><summary><span class="eff-rank">${i + 2}</span><span class="eff-title" title="${esc(x.p.title)}">${esc(x.p.title)}</span>${fmtBadge(x.p.format)}<span class="er-more"><span class="o">성과 보기</span><span class="c">접기</span></span></summary>
+      <div class="er-body">${detail(x, good)}<div class="er-foot"><span class="eff-date">${x.p.date} 게시</span>${x.p.url ? `<a class="btn btn-sm" href="${esc(x.p.url)}" target="_blank" rel="noopener">게시물 열기 ↗</a>` : ""}</div></div></details></li>`;
+    const block = (arr, good) => !arr.length
+      ? `<p class="eff-empty">비교할 게시물이 2건 이상 있어야 보여 드려요.</p>`
+      : hero(arr[0], good) + (arr.length > 1 ? `<ol class="er-list">${arr.slice(1).map((x, i) => row(x, i, good)).join("")}</ol>` : "");
+    $(".eff-top", wrap).innerHTML = block(top, true);
+    $(".eff-low", wrap).innerHTML = block(low, false);
+
+    renderTips(wrap, content, keys);
+  }
+
+  /* ---------- 다음 콘텐츠 기획 참고 (전체 기간 · 최근 7일 제외) ---------- */
+  function renderTips(wrap, content, keys) {
+    const pool = content.posts.filter((p) => daysSince(p.date) >= FRESH_DAYS && effBase(p) > 0);
+    $(".tips-note", wrap).textContent = `전체 기간 ${fmt(pool.length)}건 기준 · 최근 ${FRESH_DAYS}일 제외`;
+    const rateOf = (l, k) => {
+      const v = l.filter((p) => effNum(p, k) != null), d = v.reduce((a, p) => a + effBase(p), 0);
+      return d ? (v.reduce((a, p) => a + effNum(p, k), 0) / d) * 100 : null;
+    };
+    const tips = [];
+    // 포맷 비교 (5건 이상인 포맷만)
+    const byF = {}; pool.forEach((p) => (byF[p.format] ||= []).push(p));
+    const fmts = Object.keys(byF).filter((f) => byF[f].length >= 5);
+    if (fmts.length >= 2 && keys.includes("follow")) {
+      const r = fmts.map((f) => ({ f, r: rateOf(byF[f], "follow"), n: byF[f].filter((p) => p.follows != null).length }))
+        .filter((x) => x.r != null && x.n >= 5).sort((a, b) => b.r - a.r);
+      if (r.length >= 2 && r[0].r > 0) {
+        const lo = r.at(-1);
+        tips.push(["팔로우", lo.r > 0
+          ? `팔로워를 늘리려면 <em>${esc(r[0].f)}</em>${iGa(r[0].f)} ${esc(lo.f)}보다 ${fmt1(r[0].r / lo.r)}배 효과적이었어요`
+          : `팔로워를 늘리려면 <em>${esc(r[0].f)}</em>${iGa(r[0].f)} 효과적이었어요. ${esc(lo.f)}는 팔로우로 거의 이어지지 않았어요`]);
+      }
+    }
+    if (fmts.length >= 2) {
+      const r = fmts.map((f) => ({ f, m: median(byF[f].map((p) => (engageOf(p) / effBase(p)) * 100)) })).sort((a, b) => b.m - a.m);
+      if (r[0].m > 0) tips.push(["반응", `반응은 보통 <em>${esc(r[0].f)}</em>${iGa(r[0].f)} 더 잘 나와요 (반응률 중앙값 ${fmt1(r[0].m)}% vs ${esc(r.at(-1).f)} ${fmt1(r.at(-1).m)}%)`]);
+    }
+    // 요일 (3건 이상인 요일만)
+    const W = ["일", "월", "화", "수", "목", "금", "토"];
+    const wk = keys.includes("follow") ? "follow" : "engage";
+    // 반응률은 바이럴 게시물 1~2개에 휘둘리지 않도록 게시물별 비율의 중앙값으로 비교
+    const dayRate = (l) => wk === "follow" ? rateOf(l, "follow") : (l.length ? median(l.map((p) => (engageOf(p) / effBase(p)) * 100)) : null);
+    const days = [0, 1, 2, 3, 4, 5, 6].map((d) => {
+      const l = pool.filter((p) => new Date(p.date + "T00:00:00").getDay() === d);
+      return { d, n: l.length, r: dayRate(l) };
+    }).filter((x) => x.n >= 3 && x.r != null).sort((a, b) => b.r - a.r);
+    const dLabel = wk === "follow" ? "팔로우 전환" : "반응률(중앙값)";
+    if (days.length >= 2 && days[0].r > 0) tips.push(["요일", `<em>${W[days[0].d]}요일</em>에 올린 게시물의 ${dLabel}이 가장 높아요 (${fmt1(days[0].r)}%, ${days[0].n}건) · 가장 낮은 요일은 ${W[days.at(-1).d]}요일 (${fmt1(days.at(-1).r)}%)`]);
+    // 확산: 조회수 상위 10개 vs 전체의 공유 (중앙값)
+    if (pool.length >= 20) {
+      const topV = [...pool].sort((a, b) => b.views - a.views).slice(0, 10);
+      const mTop = median(topV.map((p) => p.shares)), mAll = median(pool.map((p) => p.shares));
+      if (mTop > 0) tips.push(["확산", mAll > 0
+        ? `조회수 상위 10개 게시물은 공유가 보통 게시물의 <em>약 ${mTop / mAll >= 10 ? fmt(mTop / mAll) : fmt1(mTop / mAll)}배</em>였어요 (중앙값 ${fmt(mTop)} vs ${fmt(mAll)}). 공유를 부르는 주제가 확산의 핵심이에요`
+        : `조회수 상위 10개 게시물은 공유 중앙값이 <em>${fmt(mTop)}회</em>였어요. 보통 게시물은 공유가 거의 없어요`]);
+    }
+    $(".tips-list", wrap).innerHTML = tips.length
+      ? tips.map((t) => `<li><span class="tip-tag">${t[0]}</span><p>${t[1]}</p></li>`).join("")
+      : `<li><p class="hint">게시물이 더 쌓이면 보여 드려요.</p></li>`;
   }
 
   const avgOf = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
