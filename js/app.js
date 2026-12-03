@@ -563,41 +563,75 @@
     renderTips(wrap, content);
   }
 
-  /* ---------- 다음 콘텐츠 기획 참고 (전체 기간 · 최근 7일 제외 · 조회수/공유 중앙값 비교) ---------- */
+  /* ---------- 다음 콘텐츠 기획 참고 ----------
+     - 기준: 인기 콘텐츠 = 조회수 5,000 이상 또는 공유 50 이상 (전체 업로드 현황의 강조 기준과 같음)
+     - 포맷·요일별로 '몇 건 중 몇 건이 인기 콘텐츠였는지' 비율로 비교, 건수를 함께 표시
+     - 10건 미만인 포맷·요일은 비교에서 빼고 '참고만'으로 따로 표시
+     - 대상: 전체 기간 · 최근 7일 제외 · 조회수 미입력 제외 */
+  const TIP_MIN = 10;
+  const batchim = (w) => { const c = String(w).charCodeAt(String(w).length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0; };
+  const eyo = (w) => (batchim(w) ? "이에요" : "예요");
+  const eunNeun = (w) => (batchim(w) ? "은" : "는");
   function renderTips(wrap, content) {
     const pool = content.posts.filter((p) => daysSince(p.date) >= FRESH_DAYS && p.measured !== false);
-    $(".tips-note", wrap).textContent = `전체 기간 ${fmt(pool.length)}건 기준 · 최근 ${FRESH_DAYS}일 제외 · 중앙값 비교`;
+    $(".tips-note", wrap).textContent = `전체 기간 ${fmt(pool.length)}건 · 인기 콘텐츠 = 조회수 ${fmt(HL.views)} 이상 또는 공유 ${fmt(HL.shares)} 이상 · 최근 ${FRESH_DAYS}일 제외`;
+    const pctTxt = (m, n) => `${n ? Math.round((m / n) * 100) : 0}%`;
+    const cnt = (l, f) => l.filter(f).length;
     const tips = [];
-    const medOf = (l, key) => median(l.map((p) => p[key]));
-    // 포맷 비교 (5건 이상인 포맷만)
+
+    // 포맷별 집계
     const byF = {}; pool.forEach((p) => (byF[p.format] ||= []).push(p));
-    const fmts = Object.keys(byF).filter((f) => byF[f].length >= 5);
-    if (fmts.length >= 2) {
-      const v = fmts.map((f) => ({ f, m: medOf(byF[f], "views") })).sort((a, b) => b.m - a.m);
-      if (v[0].m > 0) tips.push(["조회수", `조회수는 보통 <em>${esc(v[0].f)}</em>${iGa(v[0].f)} 더 잘 나와요 (중앙값 ${fmt(v[0].m)} vs ${esc(v.at(-1).f)} ${fmt(v.at(-1).m)})`]);
-      const s = fmts.map((f) => ({ f, m: medOf(byF[f], "shares") })).sort((a, b) => b.m - a.m);
-      if (s[0].m > 0) tips.push(["공유", s[0].m > s.at(-1).m
-        ? `공유는 <em>${esc(s[0].f)}</em>에서 더 많이 나와요 (중앙값 ${fmt(s[0].m)}회 vs ${esc(s.at(-1).f)} ${fmt(s.at(-1).m)}회)`
-        : `공유는 포맷별 차이가 거의 없어요 (중앙값 ${fmt(s[0].m)}회)`]);
-    }
-    // 요일 (3건 이상인 요일만) — 조회수 중앙값
+    const F = Object.keys(byF).map((f) => {
+      const l = byF[f];
+      return { f, n: l.length, hot: cnt(l, isHot), hv: cnt(l, hotViews), hs: cnt(l, hotShares),
+        views: l.reduce((a, p) => a + p.views, 0), shares: l.reduce((a, p) => a + p.shares, 0) };
+    }).sort((a, b) => b.n - a.n);
+    const big = F.filter((x) => x.n >= TIP_MIN), small = F.filter((x) => x.n < TIP_MIN);
+    const line = (x, k) => `${esc(x.f)} <b>${pctTxt(x[k], x.n)}</b> (${fmt(x.n)}건 중 ${fmt(x[k])}건)`;
+    const cmp = (k, label, tag) => {
+      if (big.length < 2) return;
+      const r = [...big].sort((a, b) => b[k] / b.n - a[k] / a.n);
+      if (!r[0][k]) return;
+      // 1·2위 차이가 2%p 미만이면 '차이 없음'으로
+      if (r[0][k] / r[0].n - r[1][k] / r[1].n < 0.02) {
+        tips.push([tag, `${label}${iGa(label)} 나온 비율은 포맷별 차이가 거의 없어요 — ${r.map((x) => line(x, k)).join(" · ")}`]);
+        return;
+      }
+      const rest = r.slice(1).map((x) => line(x, k)).join(" · ");
+      tips.push([tag, `${label}${iGa(label)} 가장 많이 나온 포맷은 <em>${esc(r[0].f)}</em>${eyo(r[0].f)} — ${line(r[0], k)}${rest ? ` · ${rest}` : ""}`]);
+    };
+    cmp("hot", "인기 콘텐츠", "인기");
+    cmp("hv", `조회수 ${fmt(HL.views)} 이상`, "조회수");
+    cmp("hs", `공유 ${fmt(HL.shares)} 이상`, "공유");
+    if (small.length) tips.push(["참고", `${small.map((x) => `${esc(x.f)}${eunNeun(x.f)} ${fmt(x.n)}건뿐이라`).join(", ")} 비교에서 뺐어요 (${small.map((x) => `${esc(x.f)} 인기 ${fmt(x.hot)}건`).join(" · ")}). 건수가 쌓이면 비교에 들어가요`]);
+
+    // 요일별 인기 콘텐츠 비율 (10건 이상인 요일만)
     const W = ["일", "월", "화", "수", "목", "금", "토"];
     const days = [0, 1, 2, 3, 4, 5, 6].map((d) => {
       const l = pool.filter((p) => new Date(p.date + "T00:00:00").getDay() === d);
-      return { d, n: l.length, m: medOf(l, "views") };
-    }).filter((x) => x.n >= 3).sort((a, b) => b.m - a.m);
-    if (days.length >= 2 && days[0].m > 0) tips.push(["요일", `<em>${W[days[0].d]}요일</em>에 올린 게시물의 조회수가 가장 잘 나와요 (중앙값 ${fmt(days[0].m)}, ${days[0].n}건) · 가장 낮은 요일은 ${W[days.at(-1).d]}요일 (${fmt(days.at(-1).m)})`]);
-    // 확산: 조회수 상위 10개 게시물의 공유 vs 보통 게시물
-    if (pool.length >= 20) {
-      const topV = [...pool].sort((a, b) => b.views - a.views).slice(0, 10);
-      const mTop = medOf(topV, "shares"), mAll = medOf(pool, "shares");
-      if (mTop > 0) tips.push(["확산", mAll > 0
-        ? `조회수 상위 10개 게시물은 공유가 보통 게시물의 <em>약 ${timesTxt(mTop / mAll)}</em>였어요 (중앙값 ${fmt(mTop)} vs ${fmt(mAll)}). 공유가 많을수록 조회수가 크게 터졌어요`
-        : `조회수 상위 10개 게시물은 공유 중앙값이 <em>${fmt(mTop)}회</em>였어요. 보통 게시물은 공유가 거의 없어요`]);
-    }
+      return { d, n: l.length, hot: cnt(l, isHot) };
+    }).filter((x) => x.n >= TIP_MIN).sort((a, b) => b.hot / b.n - a.hot / a.n);
+    if (days.length >= 2 && days[0].hot) tips.push(["요일", `<em>${W[days[0].d]}요일</em>에 올린 게시물이 인기 콘텐츠 비율이 가장 높아요 — <b>${pctTxt(days[0].hot, days[0].n)}</b> (${fmt(days[0].n)}건 중 ${fmt(days[0].hot)}건) · 가장 낮은 요일은 ${W[days.at(-1).d]}요일 ${pctTxt(days.at(-1).hot, days.at(-1).n)} (${fmt(days.at(-1).n)}건 중 ${fmt(days.at(-1).hot)}건)`]);
+
     $(".tips-list", wrap).innerHTML = tips.length
       ? tips.map((t) => `<li><span class="tip-tag">${t[0]}</span><p>${t[1]}</p></li>`).join("")
       : `<li><p class="hint">게시물이 더 쌓이면 보여 드려요.</p></li>`;
+
+    // 포맷별 성과 표
+    const tw = $(".fmt-table-wrap", wrap);
+    tw.hidden = !F.length;
+    if (!F.length) return;
+    $(".fmt-table-note", wrap).textContent = `전체 기간 · 최근 ${FRESH_DAYS}일 제외 · ${TIP_MIN}건 미만은 참고만`;
+    const T = { n: pool.length, views: F.reduce((a, x) => a + x.views, 0), shares: F.reduce((a, x) => a + x.shares, 0),
+      hv: cnt(pool, hotViews), hs: cnt(pool, hotShares), hot: cnt(pool, isHot) };
+    const cell = (m, n) => `${fmt(m)}건 <span class="hint">${pctTxt(m, n)}</span>`;
+    $(".fmt-table thead", wrap).innerHTML = `<tr><th>포맷</th><th class="num">게시물</th><th class="num">조회수 합계</th><th class="num">게시물당 조회수</th><th class="num">공유 합계</th><th class="num">조회수 ${fmt(HL.views)}↑</th><th class="num">공유 ${fmt(HL.shares)}↑</th><th class="num">인기 콘텐츠</th></tr>`;
+    $(".fmt-table tbody", wrap).innerHTML = F.map((x) => `<tr class="${x.n < TIP_MIN ? "few" : ""}">
+      <td>${fmtBadge(x.f)}${x.n < TIP_MIN ? ' <span class="hint">건수 적음</span>' : ""}</td><td class="num">${fmt(x.n)}</td>
+      <td class="num">${fmt(x.views)}</td><td class="num">${fmt(x.views / x.n)}</td><td class="num">${fmt(x.shares)}</td>
+      <td class="num">${cell(x.hv, x.n)}</td><td class="num">${cell(x.hs, x.n)}</td><td class="num"><b>${cell(x.hot, x.n)}</b></td></tr>`).join("");
+    $(".fmt-table tfoot", wrap).innerHTML = `<tr><td>합계</td><td class="num">${fmt(T.n)}</td><td class="num">${fmt(T.views)}</td><td class="num">${fmt(T.n ? T.views / T.n : 0)}</td><td class="num">${fmt(T.shares)}</td>
+      <td class="num">${cell(T.hv, T.n)}</td><td class="num">${cell(T.hs, T.n)}</td><td class="num"><b>${cell(T.hot, T.n)}</b></td></tr>`;
   }
 
 /* =========================================================
