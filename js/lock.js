@@ -8,16 +8,13 @@
   "use strict";
   const LOCK = { salt: "8a3a7fcab8dab2989aa7292359834076", iterations: 210000, check: "5b71e0055e7ba2c2d09ecca1a3e9c2dc6c2ed6d6cb6d2ecc9b5b2a84e2e9c3b3" };
   const KEY = "dashboardUnlock";
-  // 광고 현황 저장용 확인값 (Apps Script의 DASH_TOKEN과 비교). 비밀번호로만 만들 수 있음
-  const WRITE = { salt: "19e3e8b7a8877df357df20261215a419", iterations: 210000 };
-  const WKEY = "dashboardWrite";
   const $ = (s) => document.querySelector(s);
   const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
   const fromHex = (h) => new Uint8Array(h.match(/../g).map((x) => parseInt(x, 16)));
 
-  async function derive(pw, salt = LOCK.salt, iterations = LOCK.iterations) {
+  async function derive(pw) {
     const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
-    const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: fromHex(salt), iterations }, base, 256);
+    const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: fromHex(LOCK.salt), iterations: LOCK.iterations }, base, 256);
     return hex(bits);
   }
   const read = (store) => { try { return store.getItem(KEY); } catch (_) { return null; } };
@@ -28,11 +25,6 @@
     $("#lock").hidden = true;
     window.startDashboard && window.startDashboard();
   }
-
-  // 광고 현황 저장에 쓰는 확인값 (app.js에서 사용)
-  window.dashWriteToken = () => { try { return sessionStorage.getItem(WKEY) || localStorage.getItem(WKEY); } catch (_) { return null; } };
-  window.deriveWriteToken = (pw) => derive(pw, WRITE.salt, WRITE.iterations);
-  window.saveWriteToken = (t) => { try { t ? sessionStorage.setItem(WKEY, t) : (sessionStorage.removeItem(WKEY), localStorage.removeItem(WKEY)); } catch (_) {} };
 
   // 이미 이 브라우저에서 잠금을 풀었으면 바로 열기
   if (read(sessionStorage) === LOCK.check || read(localStorage) === LOCK.check) { unlock(); }
@@ -53,8 +45,6 @@
     if (v === LOCK.check) {
       write(sessionStorage, v);
       if ($("#lock-remember").checked) write(localStorage, v);
-      const w = await derive(pw, WRITE.salt, WRITE.iterations);   // 광고 현황 저장용
-      try { sessionStorage.setItem(WKEY, w); if ($("#lock-remember").checked) localStorage.setItem(WKEY, w); } catch (_) {}
       msg.textContent = ""; unlock();
     } else {
       fails++;

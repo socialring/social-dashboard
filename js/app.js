@@ -123,7 +123,7 @@
       M.channels[ch.key] = {
         ...ch,
         content: safe(`${ch.key}-content`, (rows) => P.parseContent(rows, { fromDate: CFG.fromDate })),
-        ads: applyAdEdits(ch.key, safe(`${ch.key}-ads`, P.parseAds)),
+        ads: safe(`${ch.key}-ads`, P.parseAds),
       };
     });
     M.followers = safe("followers", (rows) => P.parseFollowers(rows, { year: CFG.year }));
@@ -727,107 +727,14 @@
       .map(([v, l]) => `<button type="button" data-v="${v}" aria-selected="${adsFilter === v}">${esc(l)}</button>`).join("");
     f.querySelectorAll("button").forEach((b) => (b.onclick = () => { adsFilter = b.dataset.v; renderAdsOverview(); }));
     const list = adsFilter === "all" ? all : all.filter((a) => a.ch.key === adsFilter);
-    const canEdit = !!WRITE_URL;
-    $("#ads-head-edit").hidden = !canEdit;
-    $("#ads-rows").innerHTML = list.length ? list.map((a) => {
-      const id = `${a.ch.key}:${a.row}`, pend = adPending(id);
-      return `<tr data-ad="${id}">
+    $("#ads-rows").innerHTML = list.length ? list.map((a) => `<tr>
       <td><span class="ch-tag"><i class="dot ${a.ch.color}"></i>${esc(a.ch.name)}</span></td>
       <td class="wrap-cell"><b>${esc(a.brand)}</b></td>
       <td class="wrap-cell">${[a.category, a.product].filter(Boolean).map(esc).join(" · ") || "-"}</td>
       <td>${esc(a.form) || "-"}</td><td>${esc(a.route) || "-"}</td><td>${esc(a.requested) || "-"}</td>
-      <td class="wrap-cell ad-status">${a.status ? `<span class="badge">${esc(a.status)}</span>` : "-"}</td>
-      <td><span class="badge ${a.confirmed === "확정" ? "good" : a.confirmed === "미확정" ? "" : "warn"}">${a.confirmed === "확정" ? "✓ " : a.confirmed === "미확정" ? "○ " : "… "}${esc(a.confirmed)}</span>${pend ? ' <span class="saved-mark" title="시트에 저장했어요. 대시보드 데이터에는 몇 분 뒤 반영돼요">저장됨</span>' : ""}</td>
-      ${canEdit ? `<td><button type="button" class="btn btn-sm ad-edit-btn" data-ad="${id}">✏️ 수정</button></td>` : ""}
-    </tr>`;
-    }).join("") : `<tr><td colspan="9" class="hint">등록된 문의가 없어요.</td></tr>`;
-    $("#ads-rows").querySelectorAll(".ad-edit-btn").forEach((b) => (b.onclick = () => openAdEditor(b.dataset.ad, list)));
-  }
-
-  /* ---------- 광고 현황 수정 → 구글 시트에 저장 (Apps Script) ----------
-     - 고칠 수 있는 칸: 소통 현황 · 진행확정 여부
-     - 저장하면 시트에는 바로 기록되고, 대시보드가 읽는 '웹에 게시' 데이터는 몇 분 뒤 따라옴
-       → 그 사이에는 방금 저장한 값을 화면에 그대로 보여 줌 (최대 15분) */
-  const WRITE_URL = String(CFG.adsWriteUrl || window.ADS_WRITE_URL || "").trim();
-  const AD_EDIT_KEY = "dashboardAdEdits", AD_EDIT_TTL = 15 * 60 * 1000;
-  const adEdits = (() => { try { return JSON.parse(localStorage.getItem(AD_EDIT_KEY) || "{}"); } catch (_) { return {}; } })();
-  const saveAdEdits = () => { try { localStorage.setItem(AD_EDIT_KEY, JSON.stringify(adEdits)); } catch (_) {} };
-  const adPending = (id) => adEdits[id] && Date.now() - adEdits[id].at < AD_EDIT_TTL;
-  // 시트에서 읽은 값 위에 방금 저장한 값을 덮어씀. 시트가 따라오면(같아지면) 기록 삭제
-  function applyAdEdits(key, list) {
-    if (!list) return list;
-    list.forEach((a) => {
-      const id = `${key}:${a.row}`, e = adEdits[id];
-      if (!e) return;
-      const caught = a.status === e.status && a.confirmed === e.confirmedLabel;
-      if (caught || Date.now() - e.at >= AD_EDIT_TTL || e.brand !== a.brand) { delete adEdits[id]; return; }
-      a.status = e.status; a.confirmed = e.confirmedLabel;
-    });
-    saveAdEdits();
-    return list;
-  }
-  const confLabel = (v) => (v === "확정" ? "확정" : v === "미확정" ? "미확정" : "검토 중");
-
-  function openAdEditor(id, list) {
-    document.querySelectorAll("#ads-rows tr.ad-editor").forEach((r) => r.remove());
-    const a = list.find((x) => `${x.ch.key}:${x.row}` === id);
-    const tr = document.querySelector(`#ads-rows tr[data-ad="${CSS.escape(id)}"]`);
-    if (!a || !tr) return;
-    const needPw = !(window.dashWriteToken && window.dashWriteToken());
-    const ed = document.createElement("tr");
-    ed.className = "ad-editor";
-    ed.innerHTML = `<td colspan="9"><div class="ade">
-      <div class="ade-head"><b>${esc(a.brand)}</b> <span class="hint">${esc(a.ch.name)} · 시트 ${a.row}번째 줄</span></div>
-      <label class="ade-field"><span>소통 현황</span><textarea rows="3" maxlength="500" placeholder="예) 12/3 단가 재전달, 회신 대기">${esc(a.status)}</textarea></label>
-      <div class="ade-row">
-        <label class="ade-field"><span>진행 확정</span><select>
-          <option value="확정" ${a.confirmed === "확정" ? "selected" : ""}>✓ 확정 (O)</option>
-          <option value="미확정" ${a.confirmed === "미확정" ? "selected" : ""}>○ 미확정 (X)</option>
-          <option value="" ${a.confirmed !== "확정" && a.confirmed !== "미확정" ? "selected" : ""}>… 검토 중 (비움)</option>
-        </select></label>
-        <label class="ade-field ade-pw" ${needPw ? "" : "hidden"}><span>비밀번호 (처음 한 번)</span><input type="password" autocomplete="current-password"></label>
-        <div class="ade-actions"><button type="button" class="btn ade-cancel">취소</button><button type="button" class="btn ade-save">시트에 저장</button></div>
-      </div>
-      <p class="ade-msg" role="status"></p></div></td>`;
-    tr.after(ed);
-    const ta = $("textarea", ed); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
-    $(".ade-cancel", ed).onclick = () => ed.remove();
-    ed.addEventListener("keydown", (e) => { if (e.key === "Escape") ed.remove(); if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $(".ade-save", ed).click(); });
-    $(".ade-save", ed).onclick = async () => {
-      const btn = $(".ade-save", ed), msg = $(".ade-msg", ed);
-      const status = ta.value.trim(), confirmed = $("select", ed).value;
-      btn.disabled = true; msg.className = "ade-msg"; msg.textContent = "시트에 저장하는 중…";
-      try {
-        let token = window.dashWriteToken && window.dashWriteToken();
-        const pw = $(".ade-pw input", ed).value;
-        if (!token && pw) token = await window.deriveWriteToken(pw);
-        if (!token) { $(".ade-pw", ed).hidden = false; throw new Error("비밀번호를 입력해 주세요."); }
-        const res = await fetch(WRITE_URL, { method: "POST", body: JSON.stringify({ channel: a.ch.key, row: a.row, brand: a.brand, status, confirmed, token }) });
-        const out = await res.json();
-        if (!out.ok) {
-          if (out.code === "auth") { window.saveWriteToken && window.saveWriteToken(null); $(".ade-pw", ed).hidden = false; }
-          throw new Error(out.error || "저장하지 못했어요.");
-        }
-        window.saveWriteToken && window.saveWriteToken(token);
-        adEdits[id] = { status, confirmedLabel: confLabel(confirmed), brand: a.brand, at: Date.now() };
-        saveAdEdits();
-        // 화면의 데이터도 바로 바꿈 (전체 보기 · 채널 탭 광고 카드 포함)
-        const src = (M.channels[a.ch.key].ads || []).find((x) => x.row === a.row);
-        if (src) { src.status = status; src.confirmed = confLabel(confirmed); }
-        render();
-        toast(`'${a.brand}' 저장했어요. 시트에 바로 기록됐어요.`);
-      } catch (err) {
-        msg.className = "ade-msg err";
-        msg.textContent = err instanceof TypeError ? "저장 주소에 연결하지 못했어요. 인터넷 연결이나 Apps Script 배포 설정을 확인해 주세요." : err.message;
-        btn.disabled = false;
-      }
-    };
-  }
-  function toast(text) {
-    let t = document.querySelector(".toast");
-    if (!t) { t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
-    t.textContent = text; t.classList.add("show");
-    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 3200);
+      <td>${a.status ? `<span class="badge">${esc(a.status)}</span>` : "-"}</td>
+      <td><span class="badge ${a.confirmed === "확정" ? "good" : a.confirmed === "미확정" ? "" : "warn"}">${a.confirmed === "확정" ? "✓ " : a.confirmed === "미확정" ? "○ " : "… "}${esc(a.confirmed)}</span></td>
+    </tr>`).join("") : `<tr><td colspan="8" class="hint">등록된 문의가 없어요.</td></tr>`;
   }
 
   /* ⑥ 채널별 전체 업로드 현황 */
