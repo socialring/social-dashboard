@@ -17,7 +17,6 @@
     const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: fromHex(LOCK.salt), iterations: LOCK.iterations }, base, 256);
     return hex(bits);
   }
-  const read = (store) => { try { return store.getItem(KEY); } catch (_) { return null; } };
   const write = (store, v) => { try { v == null ? store.removeItem(KEY) : store.setItem(KEY, v); } catch (_) {} };
 
   function unlock() {
@@ -26,9 +25,9 @@
     window.startDashboard && window.startDashboard();
   }
 
-  // 이미 이 브라우저에서 잠금을 풀었으면 바로 열기
-  if (read(sessionStorage) === LOCK.check || read(localStorage) === LOCK.check) { unlock(); }
-  else {
+  // 페이지를 열 때마다 항상 비밀번호를 물어봄 (예전에 '기억하기'로 저장된 값도 지움)
+  write(sessionStorage, null); write(localStorage, null);
+  {
     document.body.classList.add("locked");
     $("#lock").hidden = false;
     setTimeout(() => $("#lock-pw").focus(), 50);
@@ -43,8 +42,6 @@
     btn.disabled = true; msg.textContent = "확인 중…";
     const v = await derive(pw);
     if (v === LOCK.check) {
-      write(sessionStorage, v);
-      if ($("#lock-remember").checked) write(localStorage, v);
       msg.textContent = ""; unlock();
     } else {
       fails++;
