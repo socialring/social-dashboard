@@ -213,6 +213,7 @@
       if (!g("brand")) continue;
       const conf = g("confirmed").toUpperCase();
       list.push({
+        row: i + 1,                                    // 시트의 실제 줄 번호 (저장할 때 사용)
         brand: g("brand"), category: g("category"), product: g("product"), form: g("form"),
         route: g("route"), channel: g("channel"), requested: g("requested"), status: g("status"),
         confirmed: conf === "O" ? "확정" : conf === "X" ? "미확정" : (g("confirmed") || "검토 중"),
