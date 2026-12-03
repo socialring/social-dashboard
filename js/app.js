@@ -441,14 +441,14 @@
 
 /* =========================================================
    고효율 · 저효율 콘텐츠 (조회수 · 공유 기준) + 다음 콘텐츠 기획 참고
-   - 비교 대상: 선택한 기간의 게시물 중 올린 지 7일 이상 지난 것
-     (수치가 아직 쌓이는 중인 최근 게시물은 제외)
+   - 비교 대상: 선택한 기간에서 시트에 조회수가 입력된 게시물 (올린 당일부터 바로 비교)
    - 조회수 / 공유 탭: 숫자가 큰 순서. '보통 게시물(중앙값)'의 몇 배인지 함께 표시
    - 종합 탭: 조회수 순위(백분위)와 공유 순위(백분위)의 평균
      → 조회수와 공유가 둘 다 잘 나온 게시물이 위로,
        바이럴 1~2개의 큰 숫자에 휘둘리지 않도록 '순위'로 합산
    ========================================================= */
-  const FRESH_DAYS = 7;
+  // 올린 지 며칠 지난 게시물부터 비교할지 (0 = 수치만 입력되면 당일부터 바로 비교)
+  const FRESH_DAYS = 0;
   const EFF = {
     total:  { tab: "종합" },
     views:  { tab: "조회수", name: "조회수" },
@@ -484,7 +484,7 @@
     $(".eff-missing", wrap).hidden = true;
 
     const all = period === "all" ? content.posts : content.posts.filter((p) => p.month === period);
-    const freshN = all.filter((p) => daysSince(p.date) < FRESH_DAYS).length;
+    const freshN = FRESH_DAYS ? all.filter((p) => daysSince(p.date) < FRESH_DAYS).length : 0;
     const unmeasured = all.filter((p) => p.measured === false).length;
     const eligible = all.filter((p) => daysSince(p.date) >= FRESH_DAYS && p.measured !== false);
     const n = eligible.length;
@@ -546,7 +546,7 @@
     const row = (x, i, good) => `<li><details class="er"><summary><span class="eff-rank">${i + 2}</span><span class="eff-title" title="${esc(x.p.title)}">${esc(x.p.title)}</span>${fmtBadge(x.p.format)}<span class="er-more"><span class="o">성과 보기</span><span class="c">접기</span></span></summary>
       <div class="er-body">${detail(x, good)}<div class="er-foot"><span class="eff-date">${x.p.date} 게시</span>${x.p.url ? postLink(cfg.key, x.p, "btn btn-sm", "게시물 보기") : ""}</div></div></details></li>`;
     const block = (arr, good) => !arr.length
-      ? `<p class="eff-empty">${period !== "all" && freshN ? `올린 지 ${FRESH_DAYS}일이 지난 게시물이 아직 부족해요. 위쪽 기간에서 지난달을 골라 보세요.` : "비교할 게시물이 2건 이상 있어야 보여 드려요."}</p>`
+      ? `<p class="eff-empty">${period !== "all" && (freshN || unmeasured) ? `이 기간에는 수치가 입력된 게시물이 아직 2건이 안 돼요. 위쪽 기간에서 지난달을 골라 보세요.` : "비교할 게시물이 2건 이상 있어야 보여 드려요."}</p>`
       : hero(arr[0], good) + (arr.length > 1 ? `<ol class="er-list">${arr.slice(1).map((x, i) => row(x, i, good)).join("")}</ol>` : "");
     $(".eff-top", wrap).innerHTML = block(top, true);
     $(".eff-low", wrap).innerHTML = block(low, false);
@@ -568,7 +568,7 @@
      - 유형마다 인기 콘텐츠(조회수 5,000↑ 또는 공유 50↑)가 몇 건 나왔는지 → 채널 평균과 비교
      - 잘 된 유형: 5건 이상 · 인기 2건 이상 · 채널 평균의 1.3배 이상 → 대표 게시물과 함께 표시
      - 약했던 유형: 10건 이상인데 인기 비율이 평균의 절반 이하
-     - 대상: 전체 기간 · 최근 7일 제외 · 조회수 미입력 제외
+     - 대상: 전체 기간 · 조회수 미입력 제외
      - 유형 키워드는 config.js의 planTypes로 바꿀 수 있음 (없으면 아래 기본값) */
   const PLAN_TYPES = [
     ["밸런스 게임", /vs|한다.{0,6}안한다|선택하|고른다|골라/i],
@@ -600,7 +600,7 @@
         shareHot: l.filter(hotShares).length, ex: hot.slice(0, 2), l };
     });
     const classified = pool.filter((p) => types.some((t) => t.l.includes(p))).length;
-    $(".tips-note", wrap).textContent = `전체 기간 ${fmt(pool.length)}건 · 인기 콘텐츠 = 조회수 ${fmt(HL.views)}↑ 또는 공유 ${fmt(HL.shares)}↑ · 채널 평균 인기 비율 ${Math.round(avgRate * 100)}% · 최근 ${FRESH_DAYS}일 제외`;
+    $(".tips-note", wrap).textContent = `전체 기간 ${fmt(pool.length)}건 · 인기 콘텐츠 = 조회수 ${fmt(HL.views)}↑ 또는 공유 ${fmt(HL.shares)}↑ · 채널 평균 인기 비율 ${Math.round(avgRate * 100)}%${FRESH_DAYS ? ` · 최근 ${FRESH_DAYS}일 제외` : ""} · 조회수 미입력 제외`;
     const pct = (x) => `${Math.round(x * 100)}%`;
     const exLinks = (t) => t.ex.map((p) => `${postLink(content.key || "", p, "tip-ex", `‘${esc(p.title)}’`)} <span class="hint">조회 ${compact(p.views)} · 공유 ${compact(p.shares)}</span>`).join(" · ");
 
