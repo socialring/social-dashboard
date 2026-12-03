@@ -379,7 +379,7 @@
       $(".top-n-title", el).textContent = `조회수 TOP ${topN}`;
       $(".ch-top", el).innerHTML = sorted.slice(0, topN).map((p, i) => `<tr>
         <td>${i + 1}</td>
-        <td class="t-title">${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}<div class="t-sub">${p.date} · ${esc(p.format)}</div></td>
+        <td class="t-title">${postLink(cfg.key, p, "", esc(p.title))}<div class="t-sub">${p.date} · ${esc(p.format)}</div></td>
         <td class="num">${fmt(p.views)}</td><td class="num">${fmt(p.shares)}</td></tr>`).join("") || `<tr><td colspan="4" class="hint">게시물이 없어요.</td></tr>`;
     });
   }
@@ -537,7 +537,7 @@
     const NAME = { link: "링크 클릭", follow: "팔로우", engage: "반응" };
 
     const titleOf = (p) => p.url
-      ? `<a class="eff-title" href="${esc(p.url)}" target="_blank" rel="noopener" title="${esc(p.title)}">${esc(p.title)}</a>`
+      ? postLink(cfg.key, p, "eff-title", esc(p.title), `title="${esc(p.title)}"`)
       : `<span class="eff-title" title="${esc(p.title)}">${esc(p.title)}</span>`;
     function detail(x, good) {
       const p = x.p;
@@ -590,7 +590,7 @@
     }
     const hero = (x, good) => `<div class="eh"><div class="eh-top"><span class="eff-rank">1</span>${titleOf(x.p)}${fmtBadge(x.p.format)}<span class="eff-date">${x.p.date.slice(5).replace("-", "/")}</span></div>${detail(x, good)}</div>`;
     const row = (x, i, good) => `<li><details class="er"><summary><span class="eff-rank">${i + 2}</span><span class="eff-title" title="${esc(x.p.title)}">${esc(x.p.title)}</span>${fmtBadge(x.p.format)}<span class="er-more"><span class="o">성과 보기</span><span class="c">접기</span></span></summary>
-      <div class="er-body">${detail(x, good)}<div class="er-foot"><span class="eff-date">${x.p.date} 게시</span>${x.p.url ? `<a class="btn btn-sm" href="${esc(x.p.url)}" target="_blank" rel="noopener">게시물 열기 ↗</a>` : ""}</div></div></details></li>`;
+      <div class="er-body">${detail(x, good)}<div class="er-foot"><span class="eff-date">${x.p.date} 게시</span>${x.p.url ? `${postLink(cfg.key, x.p, "btn btn-sm", "게시물 보기")}` : ""}</div></div></details></li>`;
     const block = (arr, good) => !arr.length
       ? `<p class="eff-empty">비교할 게시물이 2건 이상 있어야 보여 드려요.</p>`
       : hero(arr[0], good) + (arr.length > 1 ? `<ol class="er-list">${arr.slice(1).map((x, i) => row(x, i, good)).join("")}</ol>` : "");
@@ -649,6 +649,67 @@
       ? tips.map((t) => `<li><span class="tip-tag">${t[0]}</span><p>${t[1]}</p></li>`).join("")
       : `<li><p class="hint">게시물이 더 쌓이면 보여 드려요.</p></li>`;
   }
+
+/* =========================================================
+   게시물 미리보기 창 (제목을 누르면 열림)
+   - 왼쪽: 인스타그램 공식 임베드, 오른쪽: 게시물 수치 + 전환율
+   - Ctrl/⌘ 클릭이나 휠 클릭은 평소처럼 인스타그램 새 탭으로 열림
+   ========================================================= */
+  // 게시물 제목 링크: 주소가 없으면 글자만
+  function postLink(chKey, p, cls, inner, attrs = "") {
+    if (!p.url) return cls ? `<span class="${cls}" ${attrs}>${inner}</span>` : inner;
+    return `<a class="${cls} post-link" href="${esc(p.url)}" target="_blank" rel="noopener" data-ch="${chKey}" data-row="${p.row}" ${attrs}>${inner}</a>`;
+  }
+  // 인스타 게시물 주소만 미리보기 (…/p/코드, …/reel/코드, …/tv/코드)
+  function instaUrl(raw) {
+    const m = String(raw || "").trim().match(/^https?:\/\/(?:www\.)?instagram\.com\/(?:[A-Za-z0-9._]+\/)?(p|reel|tv)\/([A-Za-z0-9_-]+)/);
+    return m ? { kind: m[1], code: m[2], href: `https://www.instagram.com/${m[1]}/${m[2]}/` } : null;
+  }
+  function openPreview(chKey, row) {
+    const cfg = CFG.channels.find((c) => c.key === chKey);
+    const c = M.channels[chKey]?.content;
+    const p = c?.posts.find((x) => x.row === row);
+    if (!p) return false;
+    const has = c.has || {};
+    const val = (v) => (v == null ? "-" : fmt(v));
+    const stats = [["조회수", p.views], ["도달", p.reach]];
+    if (has.profile) stats.push(["프로필 방문", p.profile]);
+    if (has.link) stats.push(["링크 클릭", p.link]);
+    if (has.follows) stats.push(["팔로워 증가", p.follows]);
+    stats.push(["좋아요", p.likes], ["저장", p.saves], ["공유", p.shares], ["댓글", p.comments]);
+    if (p.reposts) stats.push(["리포스트", p.reposts]);
+    const pctOf = (a, b) => (b ? `${fmt1((a / b) * 100)}%` : "-");
+    const base = effBase(p);
+    const rates = [];
+    if (has.profile && p.profile != null) rates.push(["조회 → 프로필", pctOf(p.profile, p.views)]);
+    if (has.profile && has.link && p.profile) rates.push(["프로필 → 링크", pctOf(p.link || 0, p.profile)]);
+    if (has.follows && p.follows != null) rates.push(["팔로우 전환율", pctOf(p.follows, base)]);
+    rates.push(["반응률", pctOf(engageOf(p), base)], ["공유율", pctOf(p.shares, p.views)], ["저장률", pctOf(p.saves, base)]);
+    const iu = instaUrl(p.url);
+    $("#pv-meta").innerHTML = `${+p.date.slice(5, 7)}/${+p.date.slice(8)}, ${esc(cfg?.name || "")} ${fmtBadge(p.format)}`;
+    $("#pv-title").textContent = p.title;
+    $("#pv-stats").innerHTML = stats.map(([l, v]) => `<div><span>${l}</span><b>${val(v)}</b></div>`).join("");
+    $("#pv-rates").innerHTML = rates.slice(0, 3).map(([l, v]) => `<div><span>${l}</span><b>${v}</b></div>`).join("");
+    const open = $("#pv-open");
+    open.href = iu ? iu.href : p.url;
+    $("#pv-frame-wrap").innerHTML = iu
+      ? `<iframe src="https://www.instagram.com/${iu.kind}/${iu.code}/embed/" title="인스타그램 게시물 미리보기" loading="lazy"></iframe>`
+      : `<p class="pv-noframe">인스타그램 게시물 주소가 아니라 미리보기를 띄울 수 없어요.<br>오른쪽 버튼으로 열어 주세요.</p>`;
+    const dlg = $("#preview");
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
+    document.body.classList.add("modal-open");
+    $("#pv-close").focus();
+    return true;
+  }
+  function closePreview() { const d = $("#preview"); if (d.close) d.close(); else { d.removeAttribute("open"); d.dispatchEvent(new Event("close")); } }
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("a.post-link");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    if (openPreview(a.dataset.ch, Number(a.dataset.row))) e.preventDefault();
+  });
+  $("#pv-close").addEventListener("click", closePreview);
+  $("#preview").addEventListener("click", (e) => { if (e.target === e.currentTarget) closePreview(); });  // 바깥 클릭
+  $("#preview").addEventListener("close", () => { document.body.classList.remove("modal-open"); $("#pv-frame-wrap").innerHTML = ""; });
 
   const avgOf = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
   function median(a) { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
@@ -799,7 +860,7 @@
       const why = [hotViews(p) && `조회수 ${fmt(HL.views)} 이상`, hotShares(p) && `공유 ${fmt(HL.shares)} 이상`].filter(Boolean).join(" · ");
       return `<tr class="${newDay ? "new-day" : ""} ${hot ? "hot" : ""}">
         <td>${p.date.slice(2).replace(/-/g, ".")}</td><td>${fmtBadge(p.format)}</td>
-        <td class="t-title" ${hot ? `title="인기 콘텐츠: ${why}"` : ""}>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}</td>
+        <td class="t-title" ${hot ? `title="인기 콘텐츠: ${why}"` : ""}>${postLink(up.key, p, "", esc(p.title))}</td>
         <td class="num ${hotViews(p) ? "hot-cell" : ""}">${dash(p.views)}</td><td class="num">${dash(p.reach)}</td><td class="num">${dash(p.likes)}</td>
         <td class="num">${dash(p.comments)}</td><td class="num">${dash(p.saves)}</td><td class="num ${hotShares(p) ? "hot-cell" : ""}">${dash(p.shares)}</td></tr>`;
     }).join("") || `<tr><td colspan="9" class="hint">조건에 맞는 콘텐츠가 없어요.</td></tr>`;
