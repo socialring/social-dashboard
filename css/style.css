@@ -619,3 +619,15 @@ a.post-link { cursor: pointer; }
 .fmt-table tfoot td { font-weight: 700; border-top: 1px solid var(--line); border-bottom: 0; }
 .fmt-table td .hint { font-size: 12px; margin-left: 2px; }
 .tips-list b { font-weight: 800; }
+
+/* ===== 기획 참고: 기획 유형 ===== */
+.tips-list { grid-template-columns: 1fr !important; }
+.tips-list li.tip-good .tip-tag { background: var(--tab-accent); color: #fff; }
+.tips-list li.tip-weak .tip-tag { background: var(--neutral-soft); color: var(--muted); }
+.tips-list li.tip-weak p { font-weight: 500; color: var(--text-2); }
+.tip-ex-row { display: inline-block; margin-top: 4px; font-weight: 500; font-size: 13px; color: var(--text-2); }
+a.tip-ex { color: var(--text); font-weight: 700; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+a.tip-ex:hover { text-decoration-color: currentColor; }
+.tips-foot { margin: 12px 0 0; font-size: 12px; }
+.tips-list .tip-tag { min-width: 92px; text-align: center; }
+@media (max-width: 480px) { .tips-list .tip-tag { min-width: 0; } }
