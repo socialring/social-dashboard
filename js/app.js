@@ -335,7 +335,7 @@
       renderAds(el, ch.ads);
       if (solo) renderFollowCard(el, cfg); else $(".follow-card", el).remove();
       if (solo && ch.content) renderEfficiency(el, cfg, ch.content); else $(".eff-wrap", el).remove();
-      if (!ch.content) { $(".ch-kpis", el).innerHTML = `<p class="hint">콘텐츠 데이터를 불러오지 못했어요.</p>`; [".top-card"].forEach((s) => ($(s, el).hidden = true)); return; }
+      if (!ch.content) { $(".ch-kpis", el).innerHTML = `<p class="hint">콘텐츠 데이터를 불러오지 못했어요.</p>`; return; }
 
       const all = ch.content.posts;
       const posts = period === "all" ? all : all.filter((p) => p.month === period);
@@ -349,19 +349,8 @@
         k("평균 조회수", fmt(avg), `중앙값 ${fmt(median(posts.map((p) => p.views)))}`) +
         k("총 공유", fmt(t.shares), `좋아요 ${fmt(t.likes)} · 저장 ${fmt(t.saves)}`);
 
-      // 1위 콘텐츠 + 인사이트
+      // 조회수 순 정렬 (TOP 표에서 사용)
       const sorted = [...posts].sort((a, b) => b.views - a.views);
-      const top = sorted[0];
-      if (top) {
-        $(".top-meta", el).textContent = `${top.date} · ${top.format}`;
-        $(".top-title", el).textContent = top.title;
-        $(".top-stats", el).innerHTML = [["조회수", top.views], ["도달", top.reach], ["좋아요", top.likes], ["저장", top.saves], ["공유", top.shares], ["댓글", top.comments]]
-          .map(([l, v]) => `<span>${l} <b>${fmt(v)}</b></span>`).join("");
-        $(".insights", el).innerHTML = insights(top, posts, t).map((s) => `<li>${s}</li>`).join("");
-        const a = $(".top-link", el);
-        if (top.url) a.href = top.url;
-        else { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.textContent = "링크 미입력 · 시트에 URL 주소 필요"; }
-      } else $(".top-card", el).hidden = true;
 
       // 월별 조회수
       const months = P.byMonth(all);

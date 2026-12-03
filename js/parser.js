@@ -4,6 +4,7 @@
  *  - 병합 셀(빈 날짜) → 위 값으로 채움
  *  - 여러 단계 헤더 → '조회수' 같은 키워드로 헤더 행을 찾아 열 위치 결정
  *  - 시트의 '월 전체' 합계 행은 쓰지 않고 게시물 단위로 직접 집계
+ *  - 팔로워 증가 · 링크 클릭 · 프로필 방문 열이 있으면 함께 읽음 (없으면 null)
  * ========================================================= */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
@@ -35,8 +36,9 @@
 
   /* ---------- 값 정리 ---------- */
   const clean = (v) => String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+  const squash = (v) => clean(v).replace(/\s/g, "");
 
-  // "24,393 " / "9756" / "12000" / "3,000,000원" / "200만원" / "$12.5" → 숫자, 아니면 null
+  // "24,393 " / "9756" / "-12" / "3,000,000원" / "200만원" / "$12.5" → 숫자, 아니면 null
   function toNumber(v) {
     let s = clean(v).replace(/[,₩$원\s]/g, "");
     if (!s || s === "-" || /^#/.test(s)) return null; // 빈칸, '-', #REF! 등
@@ -44,7 +46,7 @@
     const man = s.match(/^(-?[\d.]+)만$/);
     if (man) { s = man[1]; mult = 10000; }
     s = s.replace(/%$/, "");
-    if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+    if (!/^[-+]?\d+(\.\d+)?$/.test(s)) return null;
     return parseFloat(s) * mult;
   }
 
@@ -57,7 +59,9 @@
     return -1;
   }
   const colOf = (header, ...keys) =>
-    header.findIndex((h) => keys.some((k) => clean(h).replace(/\s/g, "").includes(k.replace(/\s/g, ""))));
+    header.findIndex((h) => keys.some((k) => squash(h).includes(k.replace(/\s/g, ""))));
+  // 조건 함수로 열 찾기
+  const colWhere = (header, fn) => header.findIndex((h) => fn(squash(h)));
 
   // 날짜 셀 → "YYYY-MM-DD" (2026-07-01, 2026. 7. 1, 2026/7/1 지원)
   function toISODate(v) {
@@ -74,10 +78,17 @@
     const H = rows[h];
     const C = {
       date: colOf(H, "업로드"), format: colOf(H, "포맷"), title: colOf(H, "컨텐츠명", "콘텐츠명"),
-      url: colOf(H, "URL", "링크"), views: colOf(H, "조회수"), reach: colOf(H, "도달"),
+      // URL 열: 'URL' 또는 '링크'(단, '링크 클릭'은 제외)
+      url: colWhere(H, (h) => /URL|인스타주소|게시물주소|permalink/i.test(h) || (h === "링크")),
+      views: colOf(H, "조회수"), reach: colOf(H, "도달"),
       likes: colOf(H, "좋아요"), comments: colOf(H, "댓글"), saves: colOf(H, "저장"),
       shares: colOf(H, "공유"), reposts: colOf(H, "리포스트"),
+      // 선택 지표: 열이 없으면 -1
+      follows: colWhere(H, (h) => /팔로워증가|팔로우증가|신규팔로우|^팔로우(수)?$|^팔로워수?증가/.test(h)),
+      link: colWhere(H, (h) => /링크클릭|링크전환클릭/.test(h)),
+      profile: colWhere(H, (h) => /프로필(방문|활동)?/.test(h)),
     };
+    const has = { follows: C.follows >= 0, link: C.link >= 0, profile: C.profile >= 0 };
     const posts = [];
     const sheetTotals = {}; // 시트에 적힌 월 합계 (검증용)
     let curDate = null;
@@ -99,7 +110,7 @@
       const title = clean(r[C.title]);
       if (!curDate || !title || toNumber(title) !== null) continue; // 제목 없음 = 예정 행
       if (curDate < from) continue;
-      // 링크: URL 칸이 실제 주소면 사용, 아니면 행 안의 첫 http 주소
+      // 링크: URL 칸이 실제 주소면 사용, 아니면 행 안의 첫 인스타/유튜브 주소
       let url = C.url >= 0 && /^https?:\/\//.test(clean(r[C.url])) ? clean(r[C.url]) : "";
       if (!url) url = (r.map(clean).find((c) => /^https?:\/\/(www\.)?(instagram|youtu|tiktok|threads)/.test(c))) || "";
       posts.push({
@@ -108,9 +119,11 @@
         views: get("views") || 0, reach: get("reach") || 0, likes: get("likes") || 0,
         comments: get("comments") || 0, saves: get("saves") || 0,
         shares: get("shares") || 0, reposts: get("reposts") || 0,
+        // 선택 지표는 비어 있으면 null (0과 구분: '집계 안 함')
+        follows: get("follows"), link: get("link"), profile: get("profile"),
       });
     }
-    return { posts, sheetTotals };
+    return { posts, sheetTotals, has };
   }
 
   /* ---------- 2) 팔로워 총괄표 ---------- */
