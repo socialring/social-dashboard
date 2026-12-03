@@ -631,3 +631,29 @@ a.tip-ex:hover { text-decoration-color: currentColor; }
 .tips-foot { margin: 12px 0 0; font-size: 12px; }
 .tips-list .tip-tag { min-width: 92px; text-align: center; }
 @media (max-width: 480px) { .tips-list .tip-tag { min-width: 0; } }
+
+/* ===== 광고 현황 수정 ===== */
+.ad-edit-btn { white-space: nowrap; }
+.ads-tbl td.ad-status { max-width: 260px; }
+.ads-tbl td.ad-status .badge { white-space: normal; text-align: left; line-height: 1.4; display: inline-block; }
+.saved-mark { font-size: 11px; font-weight: 700; color: var(--tab-accent); background: color-mix(in srgb, var(--tab-accent) 12%, transparent); padding: 2px 6px; border-radius: 6px; white-space: nowrap; }
+tr.ad-editor td { background: var(--neutral-soft); white-space: normal; }
+.ade { display: grid; gap: 10px; padding: 6px 2px; max-width: 720px; }
+.ade-head { font-size: 14px; }
+.ade-field { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); font-weight: 600; }
+.ade-field textarea, .ade-field select, .ade-field input {
+  font: inherit; font-size: 14px; font-weight: 400; color: var(--text); background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; width: 100%;
+}
+.ade-field textarea { resize: vertical; min-height: 72px; line-height: 1.5; }
+.ade-field textarea:focus, .ade-field select:focus, .ade-field input:focus { outline: 2px solid var(--tab-accent); outline-offset: 0; border-color: transparent; }
+.ade-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.ade-row .ade-field { min-width: 170px; }
+.ade-actions { display: flex; gap: 8px; margin-left: auto; }
+.ade-save { background: var(--tab-accent); border-color: var(--tab-accent); color: #fff; font-weight: 700; }
+.ade-save:disabled { opacity: .6; cursor: default; }
+.ade-msg { margin: 0; font-size: 13px; color: var(--text-2); min-height: 18px; }
+.ade-msg.err { color: var(--warn); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: #14161c; color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 14px; font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,.25); opacity: 0; pointer-events: none; transition: .25s; z-index: 200; max-width: calc(100vw - 32px); }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+@media (max-width: 480px) { .ade-actions { margin-left: 0; width: 100%; } .ade-actions .btn { flex: 1; } }
