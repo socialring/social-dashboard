@@ -604,3 +604,18 @@ a.post-link { cursor: pointer; }
 .channel .eff .er .eff-rank { background: var(--neutral-soft); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .channel .eff .eh .eff-rank { color: #14161c; } }
 :root[data-theme="dark"] .channel .eff .eh .eff-rank { color: #14161c; }
+
+/* 저효율 빨강 배경 더 연하게 (밝은 화면) */
+:root { --e-bad-soft: #fef7f6; --e-bad-deep: #fcecea; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --e-bad-soft: #2c1918; --e-bad-deep: #3d2220; } }
+:root[data-theme="dark"] { --e-bad-soft: #2c1918; --e-bad-deep: #3d2220; }
+
+/* ===== 기획 참고: 포맷별 성과 표 ===== */
+.fmt-table-wrap { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.fmt-table-title { margin: 0 0 8px; font-size: 14px; font-weight: 800; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.fmt-table-title .hint { font-weight: 500; font-size: 12px; }
+.fmt-table td, .fmt-table th { white-space: nowrap; }
+.fmt-table tr.few td { color: var(--muted); }
+.fmt-table tfoot td { font-weight: 700; border-top: 1px solid var(--line); border-bottom: 0; }
+.fmt-table td .hint { font-size: 12px; margin-left: 2px; }
+.tips-list b { font-weight: 800; }
