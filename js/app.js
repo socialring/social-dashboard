@@ -560,78 +560,60 @@
     }));
     sync(goodRows, badRows); sync(badRows, goodRows);
 
-    renderTips(wrap, content);
+    renderTips(wrap, Object.assign(content, { key: cfg.key }));
   }
 
-  /* ---------- 다음 콘텐츠 기획 참고 ----------
-     - 기준: 인기 콘텐츠 = 조회수 5,000 이상 또는 공유 50 이상 (전체 업로드 현황의 강조 기준과 같음)
-     - 포맷·요일별로 '몇 건 중 몇 건이 인기 콘텐츠였는지' 비율로 비교, 건수를 함께 표시
-     - 10건 미만인 포맷·요일은 비교에서 빼고 '참고만'으로 따로 표시
-     - 대상: 전체 기간 · 최근 7일 제외 · 조회수 미입력 제외 */
-  const TIP_MIN = 10;
-  const batchim = (w) => { const c = String(w).charCodeAt(String(w).length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0; };
-  const eyo = (w) => (batchim(w) ? "이에요" : "예요");
-  const eunNeun = (w) => (batchim(w) ? "은" : "는");
+  /* ---------- 다음 콘텐츠 기획 참고 (기획 유형별 성과) ----------
+     - 제목 키워드로 '기획 유형'을 나눔 (한 게시물이 여러 유형에 들어갈 수 있음)
+     - 유형마다 인기 콘텐츠(조회수 5,000↑ 또는 공유 50↑)가 몇 건 나왔는지 → 채널 평균과 비교
+     - 잘 된 유형: 5건 이상 · 인기 2건 이상 · 채널 평균의 1.3배 이상 → 대표 게시물과 함께 표시
+     - 약했던 유형: 10건 이상인데 인기 비율이 평균의 절반 이하
+     - 대상: 전체 기간 · 최근 7일 제외 · 조회수 미입력 제외
+     - 유형 키워드는 config.js의 planTypes로 바꿀 수 있음 (없으면 아래 기본값) */
+  const PLAN_TYPES = [
+    ["밸런스 게임", /vs|한다.{0,6}안한다|선택하|고른다|골라/i],
+    ["테스트·유형별", /MBTI|혈액형|생일로|유형|알아보는|별자리|띠별|[가-힣A-Za-z]+\s별\s(?!세)/],
+    ["공감 상황극", /레전드|대참사|썰|할\s?때|했을\s?때|끝났을|아침의 나|의 나$|현실|특징|흔한|공감|최후/],
+    ["돈·숫자", /\d+\s?억|억\s?(주면|모으|받)|만\s?원|월급|돈|모으는|버티기/],
+    ["연애·관계", /남친|여친|소개팅|사귀|연애|썸|이혼|결혼|첫사랑|커플|고백|애인/],
+    ["가족·친구", /엄마|아빠|동생|친구|누나|언니|오빠|할머니|할아버지|가족/],
+    ["교통·지역 개발", /KTX|SRT|GTX|호선|노선|환승|연장|개통|철도|지하철|[가-힣]{2,}역(\s|$|에|이|을|까지|부터)|공항|열차|고속버스|시내버스|버스\s?노선|도로|신설/],
+    ["생활 정보·일정", /신청|지원금|지원|환급|예매|일정|공휴일|할인|무료|요금|인상|총정리|마감/],
+    ["날씨·재난", /태풍|폭염|폭우|한파|날씨|지진|미세먼지|외출|우산|소나기|장마|추위|기온/],
+    ["연예·컴백", /컴백|티저|콘서트|데뷔|앨범|아이돌|팬미팅|월드투어|신곡|단콘|비주얼|뮤비/],
+    ["팝업·콜라보·굿즈", /팝업|콜라보|굿즈|출시|한정|에디션|키링|피규어/],
+    ["음식·카페", /카페|디저트|빵|맛집|메뉴|치킨|버거|커피|도넛|아이스크림|라면/],
+    ["여행·나들이", /여행|축제|투어|나들이|명소|불꽃|드론쇼|호캉스|캠핑/],
+    ["질문형 제목", /[?？]/],
+  ];
+  const planTypes = () => (Array.isArray(CFG.planTypes) && CFG.planTypes.length
+    ? CFG.planTypes.map(([n, words]) => [n, new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "i")])
+    : PLAN_TYPES);
+
   function renderTips(wrap, content) {
     const pool = content.posts.filter((p) => daysSince(p.date) >= FRESH_DAYS && p.measured !== false);
-    $(".tips-note", wrap).textContent = `전체 기간 ${fmt(pool.length)}건 · 인기 콘텐츠 = 조회수 ${fmt(HL.views)} 이상 또는 공유 ${fmt(HL.shares)} 이상 · 최근 ${FRESH_DAYS}일 제외`;
-    const pctTxt = (m, n) => `${n ? Math.round((m / n) * 100) : 0}%`;
-    const cnt = (l, f) => l.filter(f).length;
-    const tips = [];
+    const avgRate = pool.length ? pool.filter(isHot).length / pool.length : 0;
+    const types = planTypes().map(([name, re]) => {
+      const l = pool.filter((p) => re.test(p.title));
+      const hot = l.filter(isHot).sort((a, b) => b.views - a.views);
+      return { name, n: l.length, hot: hot.length, rate: l.length ? hot.length / l.length : 0,
+        shareHot: l.filter(hotShares).length, ex: hot.slice(0, 2), l };
+    });
+    const classified = pool.filter((p) => types.some((t) => t.l.includes(p))).length;
+    $(".tips-note", wrap).textContent = `전체 기간 ${fmt(pool.length)}건 · 인기 콘텐츠 = 조회수 ${fmt(HL.views)}↑ 또는 공유 ${fmt(HL.shares)}↑ · 채널 평균 인기 비율 ${Math.round(avgRate * 100)}% · 최근 ${FRESH_DAYS}일 제외`;
+    const pct = (x) => `${Math.round(x * 100)}%`;
+    const exLinks = (t) => t.ex.map((p) => `${postLink(content.key || "", p, "tip-ex", `‘${esc(p.title)}’`)} <span class="hint">조회 ${compact(p.views)} · 공유 ${compact(p.shares)}</span>`).join(" · ");
 
-    // 포맷별 집계
-    const byF = {}; pool.forEach((p) => (byF[p.format] ||= []).push(p));
-    const F = Object.keys(byF).map((f) => {
-      const l = byF[f];
-      return { f, n: l.length, hot: cnt(l, isHot), hv: cnt(l, hotViews), hs: cnt(l, hotShares),
-        views: l.reduce((a, p) => a + p.views, 0), shares: l.reduce((a, p) => a + p.shares, 0) };
-    }).sort((a, b) => b.n - a.n);
-    const big = F.filter((x) => x.n >= TIP_MIN), small = F.filter((x) => x.n < TIP_MIN);
-    const line = (x, k) => `${esc(x.f)} <b>${pctTxt(x[k], x.n)}</b> (${fmt(x.n)}건 중 ${fmt(x[k])}건)`;
-    const cmp = (k, label, tag) => {
-      if (big.length < 2) return;
-      const r = [...big].sort((a, b) => b[k] / b.n - a[k] / a.n);
-      if (!r[0][k]) return;
-      // 1·2위 차이가 2%p 미만이면 '차이 없음'으로
-      if (r[0][k] / r[0].n - r[1][k] / r[1].n < 0.02) {
-        tips.push([tag, `${label}${iGa(label)} 나온 비율은 포맷별 차이가 거의 없어요 — ${r.map((x) => line(x, k)).join(" · ")}`]);
-        return;
-      }
-      const rest = r.slice(1).map((x) => line(x, k)).join(" · ");
-      tips.push([tag, `${label}${iGa(label)} 가장 많이 나온 포맷은 <em>${esc(r[0].f)}</em>${eyo(r[0].f)} — ${line(r[0], k)}${rest ? ` · ${rest}` : ""}`]);
-    };
-    cmp("hot", "인기 콘텐츠", "인기");
-    cmp("hv", `조회수 ${fmt(HL.views)} 이상`, "조회수");
-    cmp("hs", `공유 ${fmt(HL.shares)} 이상`, "공유");
-    if (small.length) tips.push(["참고", `${small.map((x) => `${esc(x.f)}${eunNeun(x.f)} ${fmt(x.n)}건뿐이라`).join(", ")} 비교에서 뺐어요 (${small.map((x) => `${esc(x.f)} 인기 ${fmt(x.hot)}건`).join(" · ")}). 건수가 쌓이면 비교에 들어가요`]);
+    const good = types.filter((t) => t.n >= 5 && t.hot >= 2 && avgRate && t.rate / avgRate >= 1.3)
+      .sort((a, b) => b.rate - a.rate || b.hot - a.hot).slice(0, 5);
+    const weak = types.filter((t) => t.n >= 10 && t.rate <= avgRate * 0.5).sort((a, b) => a.rate - b.rate).slice(0, 3);
 
-    // 요일별 인기 콘텐츠 비율 (10건 이상인 요일만)
-    const W = ["일", "월", "화", "수", "목", "금", "토"];
-    const days = [0, 1, 2, 3, 4, 5, 6].map((d) => {
-      const l = pool.filter((p) => new Date(p.date + "T00:00:00").getDay() === d);
-      return { d, n: l.length, hot: cnt(l, isHot) };
-    }).filter((x) => x.n >= TIP_MIN).sort((a, b) => b.hot / b.n - a.hot / a.n);
-    if (days.length >= 2 && days[0].hot) tips.push(["요일", `<em>${W[days[0].d]}요일</em>에 올린 게시물이 인기 콘텐츠 비율이 가장 높아요 — <b>${pctTxt(days[0].hot, days[0].n)}</b> (${fmt(days[0].n)}건 중 ${fmt(days[0].hot)}건) · 가장 낮은 요일은 ${W[days.at(-1).d]}요일 ${pctTxt(days.at(-1).hot, days.at(-1).n)} (${fmt(days.at(-1).n)}건 중 ${fmt(days.at(-1).hot)}건)`]);
-
+    const tips = good.map((t) => [t.name, `인기 비율 <b>${pct(t.rate)}</b> (${fmt(t.n)}건 중 ${fmt(t.hot)}건) — 채널 평균의 <em>${fmt1(t.rate / avgRate)}배</em>${t.shareHot ? ` · 공유 ${fmt(HL.shares)}↑ ${fmt(t.shareHot)}건` : ""}<br><span class="tip-ex-row">대표: ${exLinks(t)}</span>`, "good"]);
+    if (weak.length) tips.push(["약했던 기획", `${weak.map((t) => `<b>${esc(t.name)}</b> ${fmt(t.n)}건 중 ${fmt(t.hot)}건 (${pct(t.rate)})`).join(" · ")} — 채널 평균(${pct(avgRate)})보다 낮았어요`, "weak"]);
     $(".tips-list", wrap).innerHTML = tips.length
-      ? tips.map((t) => `<li><span class="tip-tag">${t[0]}</span><p>${t[1]}</p></li>`).join("")
-      : `<li><p class="hint">게시물이 더 쌓이면 보여 드려요.</p></li>`;
-
-    // 포맷별 성과 표
-    const tw = $(".fmt-table-wrap", wrap);
-    tw.hidden = !F.length;
-    if (!F.length) return;
-    $(".fmt-table-note", wrap).textContent = `전체 기간 · 최근 ${FRESH_DAYS}일 제외 · ${TIP_MIN}건 미만은 참고만`;
-    const T = { n: pool.length, views: F.reduce((a, x) => a + x.views, 0), shares: F.reduce((a, x) => a + x.shares, 0),
-      hv: cnt(pool, hotViews), hs: cnt(pool, hotShares), hot: cnt(pool, isHot) };
-    const cell = (m, n) => `${fmt(m)}건 <span class="hint">${pctTxt(m, n)}</span>`;
-    $(".fmt-table thead", wrap).innerHTML = `<tr><th>포맷</th><th class="num">게시물</th><th class="num">조회수 합계</th><th class="num">게시물당 조회수</th><th class="num">공유 합계</th><th class="num">조회수 ${fmt(HL.views)}↑</th><th class="num">공유 ${fmt(HL.shares)}↑</th><th class="num">인기 콘텐츠</th></tr>`;
-    $(".fmt-table tbody", wrap).innerHTML = F.map((x) => `<tr class="${x.n < TIP_MIN ? "few" : ""}">
-      <td>${fmtBadge(x.f)}${x.n < TIP_MIN ? ' <span class="hint">건수 적음</span>' : ""}</td><td class="num">${fmt(x.n)}</td>
-      <td class="num">${fmt(x.views)}</td><td class="num">${fmt(x.views / x.n)}</td><td class="num">${fmt(x.shares)}</td>
-      <td class="num">${cell(x.hv, x.n)}</td><td class="num">${cell(x.hs, x.n)}</td><td class="num"><b>${cell(x.hot, x.n)}</b></td></tr>`).join("");
-    $(".fmt-table tfoot", wrap).innerHTML = `<tr><td>합계</td><td class="num">${fmt(T.n)}</td><td class="num">${fmt(T.views)}</td><td class="num">${fmt(T.n ? T.views / T.n : 0)}</td><td class="num">${fmt(T.shares)}</td>
-      <td class="num">${cell(T.hv, T.n)}</td><td class="num">${cell(T.hs, T.n)}</td><td class="num"><b>${cell(T.hot, T.n)}</b></td></tr>`;
+      ? tips.map((t) => `<li class="tip-${t[2]}"><span class="tip-tag">${esc(t[0])}</span><p>${t[1]}</p></li>`).join("")
+      : `<li><p class="hint">눈에 띄는 기획 유형이 아직 없어요. 게시물이 더 쌓이면 보여 드려요.</p></li>`;
+    $(".tips-foot", wrap).textContent = `제목 키워드로 기획 유형을 나눴어요 (${fmt(classified)}건 분류 · ${fmt(pool.length - classified)}건은 해당 유형 없음). 유형·키워드를 바꾸고 싶으면 알려 주세요.`;
   }
 
 /* =========================================================
