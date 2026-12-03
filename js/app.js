@@ -455,6 +455,7 @@
     shares: { tab: "공유", name: "공유" },
   };
   const effState = {};                       // 채널별로 고른 기준
+  const effOpen = {};                        // 채널별로 펼친 2·3위 줄 번호
   const daysSince = (iso) => Math.floor((Date.now() - new Date(iso + "T00:00:00").getTime()) / 86400000);
   const effBase = (p) => (p.reach > 0 ? p.reach : p.views);          // 미리보기 창의 비율 계산용
   const engageOf = (p) => p.likes + p.saves + p.shares + p.comments;  // 미리보기 창의 반응률용
@@ -549,6 +550,15 @@
       : hero(arr[0], good) + (arr.length > 1 ? `<ol class="er-list">${arr.slice(1).map((x, i) => row(x, i, good)).join("")}</ol>` : "");
     $(".eff-top", wrap).innerHTML = block(top, true);
     $(".eff-low", wrap).innerHTML = block(low, false);
+    // 고효율 N번째를 펼치면 저효율 N번째도 같이 펼침 (반대도 동일)
+    const goodRows = [...wrap.querySelectorAll(".eff-top details.er")], badRows = [...wrap.querySelectorAll(".eff-low details.er")];
+    const opened = (effOpen[cfg.key] ||= new Set());           // 다시 그려도 펼친 줄 유지
+    [goodRows, badRows].forEach((rows) => rows.forEach((d, i) => { if (opened.has(i)) d.open = true; }));
+    const sync = (from, to) => from.forEach((d, i) => d.addEventListener("toggle", () => {
+      if (d.open) opened.add(i); else opened.delete(i);
+      if (to[i] && to[i].open !== d.open) to[i].open = d.open;
+    }));
+    sync(goodRows, badRows); sync(badRows, goodRows);
 
     renderTips(wrap, content);
   }
@@ -835,8 +845,12 @@
   }
 
   /* ---------- 이벤트 ---------- */
-  $("#period").addEventListener("change", (e) => { periodChosen = true; period = e.target.value; renderChannels(); up.limit = 50; renderUploads(); });
-  $("#refresh").addEventListener("click", loadAll);
+  // 기간을 바꾸면 바로 다시 그리고(즉시), 시트에서 최신 데이터도 다시 불러옴
+  $("#period").addEventListener("change", (e) => {
+    periodChosen = true; period = e.target.value;
+    renderChannels(); up.limit = 50; renderUploads();
+    loadAll();
+  });
 
   /* ---------- 보기 탭 (주소 끝 #overview, #followers, #revenue, #kikiki, #gugu) ---------- */
   const VIEWS = ["overview", ...CFG.channels.map((c) => c.key), "revenue", "ads"];
