@@ -564,3 +564,43 @@ a.post-link { cursor: pointer; }
 :root[data-theme="dark"] .eff.bad .raw-row, :root[data-theme="dark"] .eff.bad .cbar { background: #33281a; }
 .eff.good, .eff.bad { border: 1px solid var(--line); }
 .raw-row small { font-size: 11px; color: var(--muted); margin-left: 3px; font-weight: 500; }
+
+/* ===== 고효율·저효율 색상 (채널별) =====
+   - 바깥 카드: 흰색 / 색은 안쪽 상자(1위 상자 · 펼친 2·3위)에만
+   - 고효율: 킼킼킼 = 연한 파랑, 굽굽매거진 = 연한 주황
+   - 저효율: 두 채널 모두 연한 빨강
+   --ac: 글자·막대·순위 색 / --ac-soft: 안쪽 상자 / --ac-deep: 숫자 줄·막대 배경 */
+:root {
+  --k-good: #1f63b8; --k-good-soft: #eef5fe; --k-good-deep: #dfeafb;
+  --g-good: #b4500e; --g-good-soft: #fff4eb; --g-good-deep: #ffe7d6;
+  --e-bad:  #c0392b; --e-bad-soft:  #fdf0ef; --e-bad-deep:  #fbe1df;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --k-good: #8cbcf5; --k-good-soft: #17222f; --k-good-deep: #1f2f42;
+    --g-good: #f5a46b; --g-good-soft: #2a1e14; --g-good-deep: #3a2a1b;
+    --e-bad:  #f19389; --e-bad-soft:  #2c1918; --e-bad-deep:  #3d2220;
+  }
+}
+:root[data-theme="dark"] {
+  --k-good: #8cbcf5; --k-good-soft: #17222f; --k-good-deep: #1f2f42;
+  --g-good: #f5a46b; --g-good-soft: #2a1e14; --g-good-deep: #3a2a1b;
+  --e-bad:  #f19389; --e-bad-soft:  #2c1918; --e-bad-deep:  #3d2220;
+}
+.channel[data-key="kikiki"] .eff.good { --ac: var(--k-good); --ac-soft: var(--k-good-soft); --ac-deep: var(--k-good-deep); }
+.channel[data-key="gugu"]   .eff.good { --ac: var(--g-good); --ac-soft: var(--g-good-soft); --ac-deep: var(--g-good-deep); }
+.channel .eff.bad                     { --ac: var(--e-bad);  --ac-soft: var(--e-bad-soft);  --ac-deep: var(--e-bad-deep); }
+
+.channel .eff.good, .channel .eff.bad { background: var(--card); border: 1px solid var(--line); }
+.channel .eff .eff-icon { background: var(--ac-soft); color: var(--ac); }
+.channel .eff .eh, .channel .eff .er-body { background: var(--ac-soft); }
+.channel .eff .raw-row, .channel .eff .cbar { background: var(--ac-deep); }
+.channel .eff .eh .eff-rank { background: var(--ac); color: #fff; }
+.channel .eff .eh-headline strong, .channel .eff .eff-reason { color: var(--ac); }
+.channel .eff .eff-badge { background: var(--card); color: var(--ac); }
+.channel .eff .cbar i.me { background: var(--ac); }
+.channel .eff .er summary:hover { background: var(--neutral-soft); }
+.channel .eff .er-list li { border-top-color: var(--line); }
+.channel .eff .er .eff-rank { background: var(--neutral-soft); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .channel .eff .eh .eff-rank { color: #14161c; } }
+:root[data-theme="dark"] .channel .eff .eh .eff-rank { color: #14161c; }
