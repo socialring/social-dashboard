@@ -121,6 +121,8 @@
         shares: get("shares") || 0, reposts: get("reposts") || 0,
         // 선택 지표는 비어 있으면 null (0과 구분: '집계 안 함')
         follows: get("follows"), link: get("link"), profile: get("profile"),
+        // 조회수 칸이 비어 있으면 '아직 집계 전' (0회와 구분)
+        measured: get("views") != null,
       });
     }
     return { posts, sheetTotals, has };

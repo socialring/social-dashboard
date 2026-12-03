@@ -203,14 +203,20 @@
   }
 
   let period = "all";
+  let periodChosen = false;   // 사용자가 기간을 직접 고르면 true
   function renderPeriodOptions() {
     const months = new Set();
     Object.values(M.channels).forEach((c) => c.content?.posts.forEach((p) => months.add(p.month)));
+    const list = [...months].sort();
     const sel = $("#period");
-    const cur = sel.value || "all";
+    const now = new Date();
+    const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    // 기본값: 이번 달 → 없으면 데이터가 있는 가장 최근 달
+    const def = list.includes(thisMonth) ? thisMonth : (list.at(-1) || "all");
+    const cur = periodChosen ? sel.value : def;
     sel.innerHTML = `<option value="all">${CFG.year % 100}년 전체</option>` +
-      [...months].sort().map((m) => `<option value="${m}">${monthLabel(m)}</option>`).join("");
-    sel.value = [...sel.options].some((o) => o.value === cur) ? cur : "all";
+      list.map((m) => `<option value="${m}">${monthLabel(m)}</option>`).join("");
+    sel.value = [...sel.options].some((o) => o.value === cur) ? cur : def;
     period = sel.value;
   }
 
@@ -340,13 +346,14 @@
       const all = ch.content.posts;
       const posts = period === "all" ? all : all.filter((p) => p.month === period);
       const t = P.aggregate(posts);
-      const avg = t.count ? t.views / t.count : 0;
+      const measured = posts.filter((p) => p.measured !== false);       // 조회수 미입력 게시물은 평균·중앙값에서 제외
+      const avg = measured.length ? t.views / measured.length : 0;
       $(".ch-period", el).textContent = period === "all" ? `${monthLabel(all[0]?.month || "2026-01")} ~ ${monthLabel(all.at(-1)?.month || "2026-01")}` : monthLabel(period);
       const k = (label, value, foot) => `<div class="card kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="foot">${foot}</div></div>`;
       $(".ch-kpis", el).innerHTML =
         k("게시물", fmt(t.count), `단일 ${posts.filter((p) => p.format === "단일").length} · 캐러셀 ${posts.filter((p) => p.format === "캐러셀").length}`) +
         k("총 조회수", fmt(t.views), `도달 ${fmt(t.reach)}`) +
-        k("평균 조회수", fmt(avg), `중앙값 ${fmt(median(posts.map((p) => p.views)))}`) +
+        k("평균 조회수", fmt(avg), `중앙값 ${fmt(median(measured.map((p) => p.views)))}${measured.length < posts.length ? ` · 미입력 ${posts.length - measured.length}건 제외` : ""}`) +
         k("총 공유", fmt(t.shares), `좋아요 ${fmt(t.likes)} · 저장 ${fmt(t.saves)}`);
 
       // 조회수 순 정렬 (TOP 표에서 사용)
@@ -433,216 +440,149 @@
   }
 
 /* =========================================================
-   고효율 · 저효율 콘텐츠 + 다음 콘텐츠 기획 참고
-   - 분모: 도달(없으면 조회수)
-   - 링크 전환 = 링크 클릭 ÷ 도달, 팔로우 전환 = 팔로워 증가 ÷ 도달,
-     반응률 = (좋아요+저장+공유+댓글) ÷ 도달
-   - 종합 = 지표별 '평균 대비 배수'(최대 3배)를 링크 50 · 팔로우 30 · 반응 20 비율로 합산
-     (시트에 없는 지표는 빼고 남은 비율로 다시 나눔)
-   - 올린 지 7일이 안 된 게시물은 수치가 아직 쌓이는 중이라 제외
+   고효율 · 저효율 콘텐츠 (조회수 · 공유 기준) + 다음 콘텐츠 기획 참고
+   - 비교 대상: 선택한 기간의 게시물 중 올린 지 7일 이상 지난 것
+     (수치가 아직 쌓이는 중인 최근 게시물은 제외)
+   - 조회수 / 공유 탭: 숫자가 큰 순서. '보통 게시물(중앙값)'의 몇 배인지 함께 표시
+   - 종합 탭: 조회수 순위(백분위)와 공유 순위(백분위)의 평균
+     → 조회수와 공유가 둘 다 잘 나온 게시물이 위로,
+       바이럴 1~2개의 큰 숫자에 휘둘리지 않도록 '순위'로 합산
    ========================================================= */
   const FRESH_DAYS = 7;
-  const EFF_W = { link: 0.5, follow: 0.3, engage: 0.2 }, EFF_CAP = 3;
   const EFF = {
     total:  { tab: "종합" },
-    link:   { tab: "링크 전환", col: "링크 클릭", act: "링크를 눌렀어요", name: "링크 클릭" },
-    follow: { tab: "팔로우 전환", col: "팔로워 증가 수", act: "팔로우했어요", name: "팔로우" },
-    engage: { tab: "반응률", act: "반응했어요", name: "반응" },
+    views:  { tab: "조회수", name: "조회수" },
+    shares: { tab: "공유", name: "공유" },
   };
   const effState = {};                       // 채널별로 고른 기준
   const daysSince = (iso) => Math.floor((Date.now() - new Date(iso + "T00:00:00").getTime()) / 86400000);
-  const effBase = (p) => (p.reach > 0 ? p.reach : p.views);
-  const engageOf = (p) => p.likes + p.saves + p.shares + p.comments;
-  function effNum(p, k) {
-    if (k === "engage") return engageOf(p);
-    const v = k === "link" ? p.link : p.follows;
-    return v == null ? null : v;
-  }
-  // 이 채널 데이터에서 계산 가능한 지표인지 (열이 있고, 값이 2건 이상)
-  function effAvail(content, k) {
-    if (k === "engage") return true;
-    const has = k === "link" ? content.has?.link : content.has?.follows;
-    return !!has && content.posts.filter((p) => effNum(p, k) != null).length >= 2;
-  }
-  // '로/으로': 받침이 있고 ㄹ이 아니면 '으로'
-  const ro = (w) => { const c = w.charCodeAt(w.length - 1); const j = c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 : 0; return j && j !== 8 ? "으로" : "로"; };
+  const effBase = (p) => (p.reach > 0 ? p.reach : p.views);          // 미리보기 창의 비율 계산용
+  const engageOf = (p) => p.likes + p.saves + p.shares + p.comments;  // 미리보기 창의 반응률용
   const iGa = (w) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? "이" : "가"; };
+  // 백분위(0~100): 나보다 작은 값의 비율 (같은 값은 절반씩)
+  function pctRanker(values) {
+    const s = [...values].sort((a, b) => a - b), n = s.length;
+    return (v) => {
+      let lo = 0, hi = 0;
+      for (const x of s) { if (x < v) lo++; else if (x === v) hi++; }
+      return n ? ((lo + hi / 2) / n) * 100 : 0;
+    };
+  }
+  const times = (v, med) => (med > 0 ? v / med : null);
+  const timesTxt = (t) => (t == null ? "" : t >= 10 ? `${fmt(t)}배` : `${fmt1(t)}배`);
 
   function renderEfficiency(el, cfg, content) {
     const wrap = $(".eff-wrap", el);
-    const keys = ["link", "follow", "engage"].filter((k) => effAvail(content, k));
     let basis = effState[cfg.key] || "total";
-    if (basis !== "total" && !keys.includes(basis)) basis = "total";
+    if (!EFF[basis]) basis = "total";
     effState[cfg.key] = basis;
 
-    // 기준 탭 (계산할 수 없는 기준은 비활성)
     const seg = $(".eff-basis", wrap);
-    seg.innerHTML = Object.keys(EFF).map((k) => {
-      const ok = k === "total" || keys.includes(k);
-      return `<button type="button" role="tab" data-b="${k}" aria-selected="${basis === k}" ${ok ? "" : `disabled title="시트에 '${EFF[k].col}' 열이 있어야 계산돼요"`}>${EFF[k].tab}</button>`;
-    }).join("");
-    seg.querySelectorAll("button:not([disabled])").forEach((b) => (b.onclick = () => { effState[cfg.key] = b.dataset.b; renderEfficiency(el, cfg, content); }));
-    const missing = ["link", "follow"].filter((k) => !keys.includes(k));
-    const miss = $(".eff-missing", wrap);
-    miss.hidden = !missing.length;
-    miss.textContent = missing.length ? `${missing.map((k) => EFF[k].tab).join(" · ")}: 시트에 ${missing.map((k) => `'${EFF[k].col}'`).join(" · ")} 열을 채우면 자동으로 계산돼요.` : "";
+    seg.innerHTML = Object.keys(EFF).map((k) => `<button type="button" role="tab" data-b="${k}" aria-selected="${basis === k}">${EFF[k].tab}</button>`).join("");
+    seg.querySelectorAll("button").forEach((b) => (b.onclick = () => { effState[cfg.key] = b.dataset.b; renderEfficiency(el, cfg, content); }));
+    $(".eff-missing", wrap).hidden = true;
 
     const all = period === "all" ? content.posts : content.posts.filter((p) => p.month === period);
     const freshN = all.filter((p) => daysSince(p.date) < FRESH_DAYS).length;
-    const isTotal = basis === "total";
-    let eligible = all.filter((p) => daysSince(p.date) >= FRESH_DAYS && effBase(p) > 0);
-    if (!isTotal) eligible = eligible.filter((p) => effNum(p, basis) != null);
-    const denLabel = eligible.some((p) => p.reach > 0) ? "도달" : "조회";
+    const unmeasured = all.filter((p) => p.measured === false).length;
+    const eligible = all.filter((p) => daysSince(p.date) >= FRESH_DAYS && p.measured !== false);
+    const n = eligible.length;
+    const medV = median(eligible.map((p) => p.views)), medS = median(eligible.map((p) => p.shares));
+    const rV = pctRanker(eligible.map((p) => p.views)), rS = pctRanker(eligible.map((p) => p.shares));
 
-    let list, avg;
-    if (isTotal) {
-      // 지표별 평균(합계 ÷ 합계) → 게시물마다 평균 대비 배수 → 가중 합 (값이 있는 지표끼리 비율 재조정)
-      const avgs = {};
-      keys.forEach((k) => {
-        const l = eligible.filter((p) => effNum(p, k) != null);
-        const d = l.reduce((a, p) => a + effBase(p), 0);
-        avgs[k] = d ? l.reduce((a, p) => a + effNum(p, k), 0) / d : 0;
-      });
-      list = eligible.map((p) => {
-        const idx = {}; let score = 0, wsum = 0;
-        keys.forEach((k) => {
-          const n = effNum(p, k); if (n == null) return;
-          idx[k] = avgs[k] ? (n / effBase(p)) / avgs[k] : 1;
-          score += EFF_W[k] * Math.max(0, Math.min(idx[k], keys.length > 1 ? EFF_CAP : Infinity)); wsum += EFF_W[k];
-        });
-        return { p, idx, rate: wsum ? score / wsum : 0, den: effBase(p) };
-      });
-      avg = 1;
-    } else {
-      list = eligible.map((p) => ({ p, num: effNum(p, basis), den: effBase(p), rate: (effNum(p, basis) / effBase(p)) * 100 }));
-      const sd = list.reduce((a, x) => a + x.den, 0);
-      avg = sd ? (list.reduce((a, x) => a + x.num, 0) / sd) * 100 : 0;
-    }
-    list.sort((a, b) => b.rate - a.rate || b.den - a.den);
+    const list = eligible.map((p) => {
+      const pv = rV(p.views), ps = rS(p.shares);
+      const score = basis === "views" ? p.views : basis === "shares" ? p.shares : (pv + ps) / 2;
+      return { p, pv, ps, score };
+    }).sort((a, b) => b.score - a.score || (b.p.views + b.p.shares) - (a.p.views + a.p.shares));
 
-    // 표시 단위: 평균이 10명 이상 되는 가장 작은 기준(100 / 1,000 / 1만 명)
-    const unit = [100, 1000, 10000].find((u) => (avg / 100) * u >= 10) || 10000;
-    const unitTxt = unit === 100 ? "100명" : unit === 1000 ? "1,000명" : "1만 명";
-    const people = (r) => fmt((r / 100) * unit);
-    const isEng = basis === "engage";
-    const per = isEng ? "회" : "명";
-    const wTxt = keys.map((k) => `${{ link: "링크", follow: "팔로우", engage: "반응" }[k]} ${Math.round((EFF_W[k] / keys.reduce((a, x) => a + EFF_W[x], 0)) * 100)}`).join(" · ");
     const pLabel = period === "all" ? `${CFG.year % 100}년 전체` : monthLabel(period);
-    $(".eff-note", wrap).textContent = `${pLabel} · ${isTotal ? wTxt : `${denLabel} ${unitTxt} 기준`}${freshN ? ` · 최근 ${FRESH_DAYS}일 게시물 ${freshN}건 제외` : ""}`;
+    $(".eff-note", wrap).textContent = `${pLabel} · ${fmt(n)}건 비교 · 보통 게시물(중앙값) 조회수 ${fmt(medV)} · 공유 ${fmt(medS)}${freshN ? ` · 최근 ${FRESH_DAYS}일 ${freshN}건 제외` : ""}${unmeasured ? ` · 조회수 미입력 ${unmeasured}건 제외` : ""}`;
 
-    const above = list.filter((x) => x.rate >= avg), below = list.filter((x) => x.rate < avg);
-    const top = list.length >= 2 ? above.slice(0, 3) : [];
-    const low = list.length >= 2 ? below.slice(-3).reverse() : [];
-    const barMax = Math.max(avg, list.length ? list[0].rate : 0) || 1;
-    const NAME = { link: "링크 클릭", follow: "팔로우", engage: "반응" };
+    const k = Math.min(3, Math.floor(n / 2));          // 게시물이 적으면 위·아래가 겹치지 않게
+    const top = list.slice(0, k), low = k ? list.slice(-k).reverse() : [];
+    const topPct = (r) => Math.max(1, Math.round(100 - r));   // 상위 N%
+    const lowPct = (r) => Math.max(1, Math.round(r));         // 하위 N%
 
     const titleOf = (p) => p.url
       ? postLink(cfg.key, p, "eff-title", esc(p.title), `title="${esc(p.title)}"`)
       : `<span class="eff-title" title="${esc(p.title)}">${esc(p.title)}</span>`;
+    const rawRow = (p) => `<div class="raw-row" aria-label="실제 성과">
+        <span><em>조회</em><b>${fmt(p.views)}</b>${medV ? `<small>보통의 ${timesTxt(times(p.views, medV))}</small>` : ""}</span><i aria-hidden="true">›</i>
+        <span><em>공유</em><b>${fmt(p.shares)}</b>${medS ? `<small>보통의 ${timesTxt(times(p.shares, medS))}</small>` : ""}</span><i aria-hidden="true">›</i>
+        <span><em>도달</em><b>${fmt(p.reach)}</b></span></div>`;
+
     function detail(x, good) {
       const p = x.p;
-      if (isTotal) {
-        const head = x.rate >= 1 ? `평균보다 <strong>${fmt1(x.rate)}배</strong> 효율이 좋았어요` : `평균의 <strong>${Math.round(x.rate * 100)}%</strong> 수준이에요`;
-        const ks = Object.keys(x.idx);
+      if (basis === "total") {
+        const head = good
+          ? `조회수 <strong>상위 ${topPct(x.pv)}%</strong> · 공유 <strong>상위 ${topPct(x.ps)}%</strong>`
+          : `조회수 <strong>하위 ${lowPct(x.pv)}%</strong> · 공유 <strong>하위 ${lowPct(x.ps)}%</strong>`;
         let why;
-        if (good) {
-          const strong = ks.filter((k) => x.idx[k] >= 1.3);
-          const best = ks.slice().sort((a, b) => x.idx[b] - x.idx[a])[0];
-          why = strong.length >= 2
-            ? `✓ <b>${strong.map((k) => NAME[k]).join("·")}</b>${iGa(NAME[strong.at(-1)])} 모두 평균보다 높았어요`
-            : `✓ <b>${NAME[best]}</b>${iGa(NAME[best])} 가장 돋보였어요 (평균의 ${fmt1(x.idx[best])}배)`;
-        } else {
-          let weak = ks.filter((k) => x.idx[k] < 0.3);
-          if (!weak.length) weak = [ks.slice().sort((a, b) => EFF_W[b] * (1 - Math.min(x.idx[b], 1)) - EFF_W[a] * (1 - Math.min(x.idx[a], 1)))[0]];
-          const names = weak.map((k) => NAME[k]);
-          why = `✕ <b>${names.join("·")}</b>${iGa(names.at(-1))}${weak.length > 1 || x.idx[weak[0]] < 0.3 ? " 거의 없었어요" : " 가장 부족했어요"}`;
-        }
-        const raw = [[denLabel, effBase(p)], ["조회", p.views]];
-        if (p.link != null && keys.includes("link")) raw.push(["링크", p.link]);
-        if (p.follows != null && keys.includes("follow")) raw.push(["팔로우", p.follows]);
-        raw.push(["반응", engageOf(p)]);
-        return `<p class="eh-headline">${head}</p><p class="eff-reason">${why}</p>
-          <div class="raw-row" aria-label="실제 성과">${raw.map((r) => `<span><em>${r[0]}</em><b>${fmt(r[1])}</b></span>`).join('<i aria-hidden="true">›</i>')}</div>`;
+        if (good) why = x.pv >= 80 && x.ps >= 80 ? "✓ 조회수와 공유 <b>모두</b> 잘 나왔어요"
+          : x.pv >= x.ps ? "✓ 특히 <b>조회수</b>가 잘 나왔어요" : "✓ 특히 <b>공유</b>가 많았어요";
+        else why = x.pv <= 20 && x.ps <= 20 ? "✕ 조회수와 공유 <b>모두</b> 낮았어요"
+          : p.shares === 0 ? "✕ <b>공유</b>가 한 번도 없었어요"
+          : x.pv <= x.ps ? "✕ 특히 <b>조회수</b>가 낮았어요" : "✕ 특히 <b>공유</b>가 적었어요";
+        return `<p class="eh-headline">${head}</p><p class="eff-reason">${why}</p>${rawRow(p)}`;
       }
-      const ratio = avg ? x.rate / avg : 0;
-      const badge = !avg ? "" : x.rate < 0 ? "감소" : ratio >= 1 ? `평균의 ${fmt1(ratio)}배` : `평균의 ${Math.round(ratio * 100)}%`;
-      let reason;
-      if (basis === "engage") {
-        const parts = [["좋아요", p.likes], ["저장", p.saves], ["공유", p.shares], ["댓글", p.comments]].filter((q) => q[1] > 0).map((q) => `${q[0]} ${fmt(q[1])}`);
-        reason = parts.length ? parts.join(" · ") : "반응이 거의 없었어요";
-      } else {
-        const n = x.num, nm = EFF[basis].name;
-        reason = good ? `${denLabel} ${fmt(x.den)}명 중 <b>${nm} ${signed(n)}</b>`
-          : n <= 0 ? `${denLabel} ${fmt(x.den)}명이 봤지만 <b>${nm}${ro(nm)} 이어지지 않았어요</b> (${signed(n)})`
-          : `${denLabel} ${fmt(x.den)}명 중 <b>${nm} ${signed(n)}</b>에 그쳤어요`;
-      }
-      const head = isEng
-        ? `${denLabel} ${unitTxt}당 <strong>${people(x.rate)}회</strong> 반응했어요`
-        : x.rate < 0
-        ? `${denLabel} ${unitTxt}당 팔로워가 <strong>${people(-x.rate)}명</strong> 줄었어요`
-        : `${denLabel} ${unitTxt} 중 <strong>${people(x.rate)}명</strong>이 ${EFF[basis].act}`;
-      return `<p class="eh-headline">${head}${badge ? ` <span class="eff-badge">${badge}</span>` : ""}</p>
-        <div class="eff-compare" role="img" aria-label="이 게시물 ${people(x.rate)}${per}, 평균 ${people(avg)}${per}">
-          <span>이 게시물</span><span class="cbar"><i class="me" style="width:${Math.max((Math.max(x.rate, 0) / barMax) * 100, 1.5)}%"></i></span><b>${people(x.rate)}${per}</b>
-          <span>평균</span><span class="cbar"><i class="avg" style="width:${(avg / barMax) * 100}%"></i></span><b class="muted">${people(avg)}${per}</b>
+      const isV = basis === "views";
+      const v = isV ? p.views : p.shares, med = isV ? medV : medS, nm = EFF[basis].name;
+      const t = times(v, med);
+      const badge = med > 0 ? (t >= 1 ? `보통의 ${timesTxt(t)}` : `보통의 ${Math.round(t * 100)}%`) : "";
+      const barMax = Math.max(v, med, 1);
+      const other = isV
+        ? `공유 ${fmt(p.shares)}회${medS ? ` (보통의 ${timesTxt(times(p.shares, medS))})` : ""}`
+        : `조회 ${fmt(p.views)}${medV ? ` (보통의 ${timesTxt(times(p.views, medV))})` : ""}`;
+      return `<p class="eh-headline">${nm} <strong>${fmt(v)}${isV ? "" : "회"}</strong>${badge ? ` <span class="eff-badge">${badge}</span>` : ""}</p>
+        <div class="eff-compare" role="img" aria-label="이 게시물 ${fmt(v)}, 보통 게시물 ${fmt(med)}">
+          <span>이 게시물</span><span class="cbar"><i class="me" style="width:${Math.max((v / barMax) * 100, 1.5)}%"></i></span><b>${fmt(v)}</b>
+          <span>보통</span><span class="cbar"><i class="avg" style="width:${(med / barMax) * 100}%"></i></span><b class="muted">${fmt(med)}</b>
         </div>
-        <p class="eff-reason">${good ? "✓ " : "✕ "}${reason}</p>`;
+        <p class="eff-reason">${good ? "✓ " : "✕ "}${other}</p>`;
     }
     const hero = (x, good) => `<div class="eh"><div class="eh-top"><span class="eff-rank">1</span>${titleOf(x.p)}${fmtBadge(x.p.format)}<span class="eff-date">${x.p.date.slice(5).replace("-", "/")}</span></div>${detail(x, good)}</div>`;
     const row = (x, i, good) => `<li><details class="er"><summary><span class="eff-rank">${i + 2}</span><span class="eff-title" title="${esc(x.p.title)}">${esc(x.p.title)}</span>${fmtBadge(x.p.format)}<span class="er-more"><span class="o">성과 보기</span><span class="c">접기</span></span></summary>
-      <div class="er-body">${detail(x, good)}<div class="er-foot"><span class="eff-date">${x.p.date} 게시</span>${x.p.url ? `${postLink(cfg.key, x.p, "btn btn-sm", "게시물 보기")}` : ""}</div></div></details></li>`;
+      <div class="er-body">${detail(x, good)}<div class="er-foot"><span class="eff-date">${x.p.date} 게시</span>${x.p.url ? postLink(cfg.key, x.p, "btn btn-sm", "게시물 보기") : ""}</div></div></details></li>`;
     const block = (arr, good) => !arr.length
-      ? `<p class="eff-empty">비교할 게시물이 2건 이상 있어야 보여 드려요.</p>`
+      ? `<p class="eff-empty">${period !== "all" && freshN ? `올린 지 ${FRESH_DAYS}일이 지난 게시물이 아직 부족해요. 위쪽 기간에서 지난달을 골라 보세요.` : "비교할 게시물이 2건 이상 있어야 보여 드려요."}</p>`
       : hero(arr[0], good) + (arr.length > 1 ? `<ol class="er-list">${arr.slice(1).map((x, i) => row(x, i, good)).join("")}</ol>` : "");
     $(".eff-top", wrap).innerHTML = block(top, true);
     $(".eff-low", wrap).innerHTML = block(low, false);
 
-    renderTips(wrap, content, keys);
+    renderTips(wrap, content);
   }
 
-  /* ---------- 다음 콘텐츠 기획 참고 (전체 기간 · 최근 7일 제외) ---------- */
-  function renderTips(wrap, content, keys) {
-    const pool = content.posts.filter((p) => daysSince(p.date) >= FRESH_DAYS && effBase(p) > 0);
-    $(".tips-note", wrap).textContent = `전체 기간 ${fmt(pool.length)}건 기준 · 최근 ${FRESH_DAYS}일 제외`;
-    const rateOf = (l, k) => {
-      const v = l.filter((p) => effNum(p, k) != null), d = v.reduce((a, p) => a + effBase(p), 0);
-      return d ? (v.reduce((a, p) => a + effNum(p, k), 0) / d) * 100 : null;
-    };
+  /* ---------- 다음 콘텐츠 기획 참고 (전체 기간 · 최근 7일 제외 · 조회수/공유 중앙값 비교) ---------- */
+  function renderTips(wrap, content) {
+    const pool = content.posts.filter((p) => daysSince(p.date) >= FRESH_DAYS && p.measured !== false);
+    $(".tips-note", wrap).textContent = `전체 기간 ${fmt(pool.length)}건 기준 · 최근 ${FRESH_DAYS}일 제외 · 중앙값 비교`;
     const tips = [];
+    const medOf = (l, key) => median(l.map((p) => p[key]));
     // 포맷 비교 (5건 이상인 포맷만)
     const byF = {}; pool.forEach((p) => (byF[p.format] ||= []).push(p));
     const fmts = Object.keys(byF).filter((f) => byF[f].length >= 5);
-    if (fmts.length >= 2 && keys.includes("follow")) {
-      const r = fmts.map((f) => ({ f, r: rateOf(byF[f], "follow"), n: byF[f].filter((p) => p.follows != null).length }))
-        .filter((x) => x.r != null && x.n >= 5).sort((a, b) => b.r - a.r);
-      if (r.length >= 2 && r[0].r > 0) {
-        const lo = r.at(-1);
-        tips.push(["팔로우", lo.r > 0
-          ? `팔로워를 늘리려면 <em>${esc(r[0].f)}</em>${iGa(r[0].f)} ${esc(lo.f)}보다 ${fmt1(r[0].r / lo.r)}배 효과적이었어요`
-          : `팔로워를 늘리려면 <em>${esc(r[0].f)}</em>${iGa(r[0].f)} 효과적이었어요. ${esc(lo.f)}는 팔로우로 거의 이어지지 않았어요`]);
-      }
-    }
     if (fmts.length >= 2) {
-      const r = fmts.map((f) => ({ f, m: median(byF[f].map((p) => (engageOf(p) / effBase(p)) * 100)) })).sort((a, b) => b.m - a.m);
-      if (r[0].m > 0) tips.push(["반응", `반응은 보통 <em>${esc(r[0].f)}</em>${iGa(r[0].f)} 더 잘 나와요 (반응률 중앙값 ${fmt1(r[0].m)}% vs ${esc(r.at(-1).f)} ${fmt1(r.at(-1).m)}%)`]);
+      const v = fmts.map((f) => ({ f, m: medOf(byF[f], "views") })).sort((a, b) => b.m - a.m);
+      if (v[0].m > 0) tips.push(["조회수", `조회수는 보통 <em>${esc(v[0].f)}</em>${iGa(v[0].f)} 더 잘 나와요 (중앙값 ${fmt(v[0].m)} vs ${esc(v.at(-1).f)} ${fmt(v.at(-1).m)})`]);
+      const s = fmts.map((f) => ({ f, m: medOf(byF[f], "shares") })).sort((a, b) => b.m - a.m);
+      if (s[0].m > 0) tips.push(["공유", s[0].m > s.at(-1).m
+        ? `공유는 <em>${esc(s[0].f)}</em>에서 더 많이 나와요 (중앙값 ${fmt(s[0].m)}회 vs ${esc(s.at(-1).f)} ${fmt(s.at(-1).m)}회)`
+        : `공유는 포맷별 차이가 거의 없어요 (중앙값 ${fmt(s[0].m)}회)`]);
     }
-    // 요일 (3건 이상인 요일만)
+    // 요일 (3건 이상인 요일만) — 조회수 중앙값
     const W = ["일", "월", "화", "수", "목", "금", "토"];
-    const wk = keys.includes("follow") ? "follow" : "engage";
-    // 반응률은 바이럴 게시물 1~2개에 휘둘리지 않도록 게시물별 비율의 중앙값으로 비교
-    const dayRate = (l) => wk === "follow" ? rateOf(l, "follow") : (l.length ? median(l.map((p) => (engageOf(p) / effBase(p)) * 100)) : null);
     const days = [0, 1, 2, 3, 4, 5, 6].map((d) => {
       const l = pool.filter((p) => new Date(p.date + "T00:00:00").getDay() === d);
-      return { d, n: l.length, r: dayRate(l) };
-    }).filter((x) => x.n >= 3 && x.r != null).sort((a, b) => b.r - a.r);
-    const dLabel = wk === "follow" ? "팔로우 전환" : "반응률(중앙값)";
-    if (days.length >= 2 && days[0].r > 0) tips.push(["요일", `<em>${W[days[0].d]}요일</em>에 올린 게시물의 ${dLabel}이 가장 높아요 (${fmt1(days[0].r)}%, ${days[0].n}건) · 가장 낮은 요일은 ${W[days.at(-1).d]}요일 (${fmt1(days.at(-1).r)}%)`]);
-    // 확산: 조회수 상위 10개 vs 전체의 공유 (중앙값)
+      return { d, n: l.length, m: medOf(l, "views") };
+    }).filter((x) => x.n >= 3).sort((a, b) => b.m - a.m);
+    if (days.length >= 2 && days[0].m > 0) tips.push(["요일", `<em>${W[days[0].d]}요일</em>에 올린 게시물의 조회수가 가장 잘 나와요 (중앙값 ${fmt(days[0].m)}, ${days[0].n}건) · 가장 낮은 요일은 ${W[days.at(-1).d]}요일 (${fmt(days.at(-1).m)})`]);
+    // 확산: 조회수 상위 10개 게시물의 공유 vs 보통 게시물
     if (pool.length >= 20) {
       const topV = [...pool].sort((a, b) => b.views - a.views).slice(0, 10);
-      const mTop = median(topV.map((p) => p.shares)), mAll = median(pool.map((p) => p.shares));
+      const mTop = medOf(topV, "shares"), mAll = medOf(pool, "shares");
       if (mTop > 0) tips.push(["확산", mAll > 0
-        ? `조회수 상위 10개 게시물은 공유가 보통 게시물의 <em>약 ${mTop / mAll >= 10 ? fmt(mTop / mAll) : fmt1(mTop / mAll)}배</em>였어요 (중앙값 ${fmt(mTop)} vs ${fmt(mAll)}). 공유를 부르는 주제가 확산의 핵심이에요`
+        ? `조회수 상위 10개 게시물은 공유가 보통 게시물의 <em>약 ${timesTxt(mTop / mAll)}</em>였어요 (중앙값 ${fmt(mTop)} vs ${fmt(mAll)}). 공유가 많을수록 조회수가 크게 터졌어요`
         : `조회수 상위 10개 게시물은 공유 중앙값이 <em>${fmt(mTop)}회</em>였어요. 보통 게시물은 공유가 거의 없어요`]);
     }
     $(".tips-list", wrap).innerHTML = tips.length
@@ -674,7 +614,6 @@
     const val = (v) => (v == null ? "-" : fmt(v));
     const stats = [["조회수", p.views], ["도달", p.reach]];
     if (has.profile) stats.push(["프로필 방문", p.profile]);
-    if (has.link) stats.push(["링크 클릭", p.link]);
     if (has.follows) stats.push(["팔로워 증가", p.follows]);
     stats.push(["좋아요", p.likes], ["저장", p.saves], ["공유", p.shares], ["댓글", p.comments]);
     if (p.reposts) stats.push(["리포스트", p.reposts]);
@@ -682,7 +621,6 @@
     const base = effBase(p);
     const rates = [];
     if (has.profile && p.profile != null) rates.push(["조회 → 프로필", pctOf(p.profile, p.views)]);
-    if (has.profile && has.link && p.profile) rates.push(["프로필 → 링크", pctOf(p.link || 0, p.profile)]);
     if (has.follows && p.follows != null) rates.push(["팔로우 전환율", pctOf(p.follows, base)]);
     rates.push(["반응률", pctOf(engageOf(p), base)], ["공유율", pctOf(p.shares, p.views)], ["저장률", pctOf(p.saves, base)]);
     const iu = instaUrl(p.url);
@@ -897,7 +835,7 @@
   }
 
   /* ---------- 이벤트 ---------- */
-  $("#period").addEventListener("change", (e) => { period = e.target.value; renderChannels(); up.limit = 50; renderUploads(); });
+  $("#period").addEventListener("change", (e) => { periodChosen = true; period = e.target.value; renderChannels(); up.limit = 50; renderUploads(); });
   $("#refresh").addEventListener("click", loadAll);
 
   /* ---------- 보기 탭 (주소 끝 #overview, #followers, #revenue, #kikiki, #gugu) ---------- */
