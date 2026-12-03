@@ -563,3 +563,4 @@ a.post-link { cursor: pointer; }
 :root[data-theme="dark"] .eff.good .raw-row, :root[data-theme="dark"] .eff.good .cbar { background: #2a2540; }
 :root[data-theme="dark"] .eff.bad .raw-row, :root[data-theme="dark"] .eff.bad .cbar { background: #33281a; }
 .eff.good, .eff.bad { border: 1px solid var(--line); }
+.raw-row small { font-size: 11px; color: var(--muted); margin-left: 3px; font-weight: 500; }
